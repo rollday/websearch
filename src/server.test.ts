@@ -80,6 +80,9 @@ describe("parseTargetUrl", () => {
     assert.equal(parseTargetUrl("http://[::1]"), null);
     assert.equal(parseTargetUrl("http://2130706433"), null); // 127.0.0.1 十进制
     assert.equal(parseTargetUrl("http://0x7f000001"), null); // 127.0.0.1 十六进制
+    assert.equal(parseTargetUrl("http://[::ffff:7f00:1]"), null); // IPv4-mapped 127.0.0.1
+    assert.equal(parseTargetUrl("http://[::7f00:1]"), null); // IPv4-compatible 127.0.0.1
+    assert.equal(parseTargetUrl("http://[::ffff:127.0.0.1]"), null);
   });
 
   it("放行公网地址", () => {
@@ -99,6 +102,11 @@ describe("buildExaPayload", () => {
     const custom = { highlights: { maxCharacters: 4000 } };
     const p = buildExaPayload({ query: "hi", contents: custom });
     assert.deepEqual(p["contents"], custom);
+  });
+
+  it("显式 contents:false 不被覆盖", () => {
+    const p = buildExaPayload({ query: "hi", contents: false });
+    assert.equal(p["contents"], false);
   });
 });
 

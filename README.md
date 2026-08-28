@@ -96,3 +96,4 @@ src/
 - WAF：已在 `rollday.site` zone 为 `websearch.rollday.site` 添加 skip 规则（跳过 sbfm/ratelimit/firewall_managed 与安全级别/BIC 等），规避托管质询。
 - 注意：该 zone 的 Bot 防护会对 `curl`/`python-requests` 等已知爬虫 UA 返回 403 托管质询（与 claude-cosplay 等既有域名一致）；真实 MCP 客户端（Codex/Claude/Cursor 的 UA）不受影响，测试时可用浏览器 UA 或直接接客户端。
 
+

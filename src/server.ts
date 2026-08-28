@@ -57,6 +57,43 @@ interface ExaResponse {
 
 // ────────────────────────── Pure helpers ──────────────────────────
 
+/**
+ * Expand an IPv6 address into 8 groups (handles "::"). Returns null when invalid.
+ */
+function ipv6ToGroups(ip: string): string[] | null {
+  const parts = ip.split("::");
+  if (parts.length > 2) return null;
+  const left = parts[0] ? parts[0].split(":") : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if (missing < 0) return null;
+  const groups = [...left, ...new Array<string>(missing).fill("0"), ...right];
+  return groups.length === 8 ? groups : null;
+}
+
+/**
+ * Detect IPv4-mapped (::ffff:a.b.c.d) / IPv4-compatible (::a.b.c.d) IPv6 forms whose
+ * embedded IPv4 is blocked (loopback/link-local/private/etc). URL parsing normalizes
+ * these to hex (e.g. ::ffff:7f00:1), so a dotted-decimal check alone is not enough.
+ */
+function ipv6HasBlockedEmbeddedIpv4(ip: string): boolean {
+  const groups = ipv6ToGroups(ip);
+  if (!groups) return false;
+  const prefixOk =
+    groups[0] === "0" &&
+    groups[1] === "0" &&
+    groups[2] === "0" &&
+    groups[3] === "0" &&
+    groups[4] === "0" &&
+    (groups[5] === "0" || groups[5] === "ffff");
+  if (!prefixOk) return false;
+  const hi = Number.parseInt(groups[6]!, 16);
+  const lo = Number.parseInt(groups[7]!, 16);
+  if (!Number.isFinite(hi) || !Number.isFinite(lo)) return false;
+  const ipv4 = `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  return isBlockedHost(ipv4);
+}
+
 /** True for private/loopback/link-local/localhost/numeric-IP hosts that Jina should not fetch. */
 function isBlockedHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -90,6 +127,7 @@ function isBlockedHost(hostname: string): boolean {
     const ip6 = h.replace(/^\[|\]$/g, "");
     const v6map = /::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip6);
     if (v6map) return isBlockedHost(v6map.slice(1).join("."));
+    if (ipv6HasBlockedEmbeddedIpv4(ip6)) return true;
     return (
       ip6 === "::" ||
       ip6 === "::1" ||
@@ -154,7 +192,7 @@ export function buildExaPayload(
   args: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = { ...args };
-  if (!payload.contents) {
+  if (payload.contents === undefined) {
     payload.contents = { text: { maxCharacters: 2000 } };
   }
   return payload;
@@ -233,15 +271,15 @@ export function createServer(env: ServerEnv = {}): McpServer {
     "read_webpage",
     {
       description:
-        "Fetch the content of a single known URL and return clean Markdown (supports web pages and PDFs); " +
+        "Fetch a single known URL's content as clean Markdown (supports web pages and PDFs); " +
         "response text is capped at 200,000 characters. " +
-        "Use this when you already have an exact URL and want its content; if you don't know where to look, use web_search first. " +
+        "Use this when you already have an exact URL and want its content; otherwise use web_search first. " +
         "Optional parameters let you narrow or reformat the page (details below). " +
-        "For very long pages, narrow the content with targetSelector or removeSelector; tokenBudget rejects pages that exceed it with an error - it does not truncate.",
+        "For very long pages, use targetSelector or removeSelector; tokenBudget rejects oversized pages with an error - it does not truncate.",
       inputSchema: z.object({
         url: z.string().min(1).max(2048).describe(
-          "Full URL to read. Must include the scheme (http:// or https://), must be a public address (internal/loopback hosts are rejected), " +
-            "must not contain user:pass credentials, and must be at most 2048 characters. " +
+          "Full URL to read. Must use the http:// or https:// scheme, must not contain user:pass credentials, " +
+            "must not target an internal, loopback, or link-local host, and must be at most 2048 characters. " +
             "Example: 'https://en.wikipedia.org/wiki/Artificial_intelligence'.",
         ),
         format: z
@@ -293,7 +331,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           content: [
             {
               type: "text",
-              text: "Invalid url: only public http:// or https:// URLs up to 2048 characters are allowed (no user:pass credentials, no internal/loopback hosts).",
+              text: "Invalid url: only http:// or https:// URLs up to 2048 characters are allowed (no user:pass credentials, no internal/loopback hosts).",
             },
           ],
           isError: true,
@@ -364,7 +402,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
             "Example: 'Prefer official sources and avoid duplicate results.'",
         ),
         userLocation: z.string().max(10).optional().describe(
-          "Two-letter ISO country code (uppercase) for country-specific results. Examples: 'US', 'CN'.",
+          "Two-letter ISO country code for country-specific results (uppercase preferred). Examples: 'US', 'CN'.",
         ),
         numResults: z.number().int().min(1).max(100).optional().describe(
           "Number of results, 1-100. Default 10. Results beyond 10 incur extra API cost.",
@@ -382,14 +420,15 @@ export function createServer(env: ServerEnv = {}): McpServer {
           "Exclude these domains from results. Not supported with category 'company' or 'people'.",
         ),
         startPublishedDate: z.string().max(20).optional().describe(
-          "Only include results published on or after this date (ISO 8601). " +
-            "Examples: '2025-01-01', '2025-01-01T00:00:00.000Z'. Ignored when category is 'company' or 'people'.",
+          "Only include results published on or after this date (ISO 8601, max 20 chars). " +
+            "Examples: '2025-01-01', '2025-01-01T00:00:00Z'. Ignored when category is 'company' or 'people'.",
         ),
         endPublishedDate: z.string().max(20).optional().describe(
-          "Only include results published on or before this date (ISO 8601). Ignored when category is 'company' or 'people'.",
+          "Only include results published on or before this date (ISO 8601, max 20 chars). " +
+            "Ignored when category is 'company' or 'people'.",
         ),
         contents: z.json().optional().describe(
-          "Control how much page content to fetch (directly affects token cost; maxCharacters is a character limit, not tokens):\n" +
+          "Control how much page content to fetch (maxCharacters is a character limit, not tokens; costs rise with content):\n" +
             '1. highlights (recommended, ~10x cheaper): {"highlights": {"maxCharacters": 4000}}\n' +
             '2. summary (per-result AI summary, extra cost): {"summary": {"query": "key points"}}\n' +
             '3. text (full text, most expensive): {"text": {"maxCharacters": 2000}}\n' +
@@ -397,7 +436,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         ),
         outputSchema: z.json().optional().describe(
           "Pass a JSON Schema to get a structured answer; works with all search types and adds ~2s latency. " +
-            "The answer is embedded in the response text as JSON (an 'output' field with content and per-field grounding citations), " +
+            "The answer is rendered in the response text as a '[Structured output]' section (JSON) plus '[Grounding]' citations, " +
             "not returned as a separate structured result. " +
             "Example: {\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"name\"]}.",
         ),
@@ -464,3 +503,4 @@ export function createServer(env: ServerEnv = {}): McpServer {
 
   return server;
 }
+
