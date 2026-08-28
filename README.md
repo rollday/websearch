@@ -87,3 +87,11 @@ src/
 - 测试通过 Node 直接调用 Worker handler（`agents` handler 依赖 Web 标准 API），无需启动 workerd。
 
 
+
+## 线上验证（已部署）
+
+- 地址：`https://websearch.rollday.site`（Worker `websearch`，自定义域名 + Workers Observability）。
+- 已验证：`GET /health`、`GET /`、带 `MCP_API_KEY` 的 `initialize`/`tools/list`、`web_search`（真实 Exa 结果）、`read_webpage`（真实 Jina Markdown）。
+- 鉴权：未携带 `Authorization: Bearer <MCP_API_KEY>` 或 `X-API-Key` 时返回 401。
+- WAF：已在 `rollday.site` zone 为 `websearch.rollday.site` 添加 skip 规则（跳过 sbfm/ratelimit/firewall_managed 与安全级别/BIC 等），规避托管质询。
+- 注意：该 zone 的 Bot 防护会对 `curl`/`python-requests` 等已知爬虫 UA 返回 403 托管质询（与 claude-cosplay 等既有域名一致）；真实 MCP 客户端（Codex/Claude/Cursor 的 UA）不受影响，测试时可用浏览器 UA 或直接接客户端。
