@@ -271,11 +271,15 @@ export function formatExaResponse(data: ExaResponse): string {
 const SUMMARIZE_MODEL_DEFAULT = "@cf/google/gemma-4-26b-a4b-it";
 
 const SUMMARIZE_SYSTEM =
-  "You are a research assistant. Write a concise overall summary (2-4 sentences) " +
-  "of the web search results below: cover the key points and name the main sources. " +
-  "Do not invent facts that are not in the results.";
+  "You are a senior research analyst. Write a DETAILED, fact-dense brief of the web search results below. " +
+  "Requirements: " +
+  "1) Cover what happened, who is involved (organizations/people), when (use the exact dates or periods in the results), how (key mechanism/evidence), and any impact or follow-up actions. " +
+  "2) Keep concrete facts from the results: dates, numbers, names, products, amounts. Do NOT omit specific details. " +
+  "3) Do not invent facts that are not in the results; skip missing details. " +
+  "4) Format as a short brief: 1 lead sentence plus 4-8 bullet points, or 6-10 sentences. Prefer substance over brevity. " +
+  "5) End with a \"Sources:\" line listing the main source domains from the results.";
 
-function snippetOf(item: ExaResultItem, max = 300): string {
+function snippetOf(item: ExaResultItem, max = 1500): string {
   const s = item.highlights
     ? (Array.isArray(item.highlights) ? item.highlights.join(" | ") : String(item.highlights))
     : item.summary
@@ -286,7 +290,7 @@ function snippetOf(item: ExaResultItem, max = 300): string {
 }
 
 /** Build the user prompt for summarization from the Exa result list. */
-export function buildSummaryPrompt(results: ExaResultItem[], maxResults = 5): string {
+export function buildSummaryPrompt(results: ExaResultItem[], maxResults = 8): string {
   const lines = results.slice(0, maxResults).map((r, i) => {
     const title = (r.title || "").trim() || "Untitled";
     const snip = snippetOf(r);
@@ -313,7 +317,7 @@ async function runLLM(
   if (env.AI) {
     try {
       const model = SUMMARIZE_MODEL_DEFAULT;
-      const out = (await env.AI.run(model, { messages })) as {
+      const out = (await env.AI.run(model, { messages, max_completion_tokens: 700 })) as {
         response?: string;
         result?: string;
         choices?: { message?: { content?: string } }[];
@@ -337,7 +341,7 @@ async function runLLM(
             "Content-Type": "application/json",
             Authorization: "Bearer " + env.LLM_API_KEY,
           },
-          body: JSON.stringify({ model, messages }),
+          body: JSON.stringify({ model, messages, max_tokens: 700 }),
           signal: AbortSignal.timeout(fetchTimeout(env)),
           // avoid hanging on redirect loops; any 3xx is treated as a failure below
           redirect: "manual",
@@ -370,8 +374,9 @@ export async function summarizeResults(
 
 /** System prompt for summarizing a single webpage. */
 const PAGE_SUMMARIZE_SYSTEM =
-  "You are a reading assistant. Summarize the following webpage content in 2-4 sentences: " +
-  "cover the main topic and the key points. Do not invent facts that are not in the text.";
+  "You are a reading assistant. Write a DETAILED brief (4-8 sentences) of the following webpage content: " +
+  "cover the main topic, key points, and any specific facts in the text (dates, numbers, names). " +
+  "Do not invent facts that are not in the text.";
 /** Input cap for page summarization: feed the whole page (up to MAX_RESPONSE_CHARS) so the summary covers the full text. */
 const PAGE_SUMMARIZE_MAX_CHARS = 1_000_000;
 
