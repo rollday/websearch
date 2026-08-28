@@ -314,8 +314,9 @@ export function isUsableSummary(text: string, finish?: string, minLength = 60): 
   if (!t) return false;
   if (finish === "length") return false;
   if (t.length < minLength) return false;
-  // must end with sentence-final punctuation or a list marker, not cut off mid-sentence
-  return /[.!?…"\]}»]$/.test(t) || /[•*\-–]\s*$/.test(t) || t.endsWith(":");
+  // complete briefs often end with a "Sources:" line (no trailing period); otherwise
+  // require sentence-final punctuation or a list marker so mid-sentence cutoffs are rejected
+  return /Sources\s*:/i.test(t) || /[.!?…"\]}»]$/.test(t) || /[•*\-–]\s*$/.test(t) || t.endsWith(":");
 }
 
 /**

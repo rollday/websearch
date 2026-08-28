@@ -220,6 +220,7 @@ describe("summarizeResults", () => {
   it("isUsableSummary 判定完整/截断输出", () => {
     assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", undefined), true);
     assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", "stop"), true);
+    assert.equal(isUsableSummary("Lead sentence.\\n\\n* Bullet one.\\n* Bullet two.\\n\\nSources: a.com, b.com", undefined), true);
     assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", "length"), false);
     assert.equal(isUsableSummary("Brief: Open vs closed AI\nThe debate over open versus closed", undefined), false);
     assert.equal(isUsableSummary("short", undefined), false);
