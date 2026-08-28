@@ -216,6 +216,23 @@ describe("summarizeResults", () => {
     assert.equal(s, "Short summary");
   });
 
+  it("两者都配置时 Workers AI 优先（不调用 BYOK）", async () => {
+    let fetchCalled = false;
+    globalThis.fetch = (() => {
+      fetchCalled = true;
+      return Promise.resolve(
+        new Response(JSON.stringify({ choices: [{ message: { content: "BYOK" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ) as Promise<Response>;
+    }) as typeof fetch;
+    const ai = { run: async () => ({ response: "AI summary" }) };
+    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", AI: ai }, results);
+    assert.equal(s, "AI summary");
+    assert.equal(fetchCalled, false);
+  });
+
   it("BYOK 失败时回退到 Workers AI", async () => {
     globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
     const ai = { run: async () => ({ response: "Fallback summary" }) };
