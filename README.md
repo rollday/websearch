@@ -6,7 +6,7 @@
 ## 特性
 
 - **无状态 Streamable HTTP**：基于官方 Agents SDK `createMcpHandler` + `@modelcontextprotocol/server@2.0.0`，每次请求新建 Server，天然水平扩展；自带 legacy 兼容，老协议客户端（2024-11-05 等）可直接连接。
-- **两个工具**：`read_webpage`（Jina Reader，支持 PDF/JS 渲染/去噪/链接汇总等，`summarize: true` 可追加页面摘要）与 `web_search`（Exa，支持 deep-reasoning、地域过滤、高亮/总结/全文，**默认自动附整体总结**，可 `summarize: false` 关闭）。
+- **两个工具**：`read_webpage`（Jina Reader，支持 PDF/JS 渲染/去噪/链接汇总等，**默认附页面摘要**）与 `web_search`（Exa，支持 deep-reasoning、地域过滤、高亮/总结/全文，**默认附整体总结**）。两者均可 `summarize: false` 关闭。
 - **可选 API Key 鉴权**：设置 `MCP_API_KEY` 后客户端须携带 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`（常数时间比较）。
 - **健康检查**：`GET /health`；**信息端点**：`GET /`。
 - **可观测**：Workers Observability 已开启（`observability.enabled`）。
