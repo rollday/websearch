@@ -31,8 +31,8 @@ function fetchTimeout(env: ServerEnv): number {
   return Number.isFinite(n) && n > 0 ? n : 60_000;
 }
 
-/** Local cap on Jina markdown length (protects Free-plan CPU/memory on huge pages). */
-const MAX_RESPONSE_CHARS = 200_000;
+/** Local cap on Jina markdown length (1M chars ~ well within Worker response limits). */
+const MAX_RESPONSE_CHARS = 1_000_000;
 
 // read_webpage optional params -> Jina Reader X-Header map
 const JINA_HEADER_MAP: Record<string, string> = {
@@ -371,8 +371,8 @@ export async function summarizeResults(
 const PAGE_SUMMARIZE_SYSTEM =
   "You are a reading assistant. Summarize the following webpage content in 2-4 sentences: " +
   "cover the main topic and the key points. Do not invent facts that are not in the text.";
-/** Input cap for page summarization (keep token cost bounded). */
-const PAGE_SUMMARIZE_MAX_CHARS = 12_000;
+/** Input cap for page summarization: feed the whole page (up to MAX_RESPONSE_CHARS) so the summary covers the full text. */
+const PAGE_SUMMARIZE_MAX_CHARS = 1_000_000;
 
 /** Summarize the text of a single webpage. Returns null when no LLM is configured or on failure. */
 export async function summarizeText(
@@ -407,7 +407,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
     {
       description:
         "Fetch a single known URL's content as clean Markdown (supports web pages and PDFs); " +
-        "response text is capped at 200,000 characters. " +
+        "response text is capped at 1,000,000 characters. " +
         "Use this when you already have an exact URL and want its content; otherwise use web_search first. " +
         "Optional parameters let you narrow or reformat the page (details below). " +
         "For very long pages, use targetSelector or removeSelector; tokenBudget rejects oversized pages with an error - it does not truncate.",
@@ -452,7 +452,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
               "'browser' (headless Chrome, executes JS, most accurate) | " +
               "'curl' (fast, no JS) | 'cf-browser-rendering' (experimental Cloudflare rendering).",
           ),
-        tokenBudget: z.number().int().min(1).max(100_000).optional().describe(
+        tokenBudget: z.number().int().min(1).max(1_000_000).optional().describe(
           "Max token budget for the page. If exceeded, the request is rejected with an error (it does NOT truncate the result). " +
             "Use to guard very long pages. Default: no limit.",
         ),
