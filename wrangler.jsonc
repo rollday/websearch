@@ -15,7 +15,7 @@
     "ALLOWED_HOSTS": "",
     "FETCH_TIMEOUT_MS": 60000,
     "LLM_BASE_URL": "https://newapi.rollday.site",
-    "LLM_MODEL": "deepseek-v4-flash"
+    "LLM_MODEL": "mimo-v2.5"
   },
   "observability": {
     "enabled": true
