@@ -333,14 +333,19 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
 
     if (env.AI) {
       const model = env.LLM_MODEL || SUMMARIZE_MODEL_DEFAULT;
-      const out = await env.AI.run(model, { messages });
-      const text = out?.response;
+      const out = (await env.AI.run(model, { messages })) as {
+        response?: string;
+        result?: string;
+        choices?: { message?: { content?: string } }[];
+      };
+      const text = out?.response ?? out?.result ?? out?.choices?.[0]?.message?.content;
       if (typeof text !== "string" || !text.trim()) return null;
       return text.trim();
     }
 
     return null;
-  } catch {
+  } catch (e) {
+    console.error("[websearch] summarize failed:", e);
     return null;
   }
 }
