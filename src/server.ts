@@ -47,9 +47,12 @@ interface ExaResultItem {
 }
 
 interface ExaResponse {
-  resolvedQuery?: string;
-  answer?: string | Record<string, unknown>;
   results?: ExaResultItem[];
+  /** Structured answer produced when outputSchema is provided. */
+  output?: {
+    content?: string | Record<string, unknown>;
+    grounding?: unknown;
+  };
 }
 
 // ────────────────────────── Pure helpers ──────────────────────────
@@ -158,22 +161,12 @@ export function buildExaPayload(
 }
 
 /**
- * Format an Exa response into text for the LLM.
- * Handles the resolved query, the deep answer, and result lists with various snippets.
+ * Format an Exa response into text for the LLM:
+ * result list (title/url/text/highlights/summary/author/published) plus,
+ * when outputSchema was used, the structured output with grounding.
  */
 export function formatExaResponse(data: ExaResponse): string {
   let resultText = "";
-
-  if (data.resolvedQuery) {
-    resultText += `[💡 Resolved query]: ${data.resolvedQuery}\n\n`;
-  }
-  if (data.answer) {
-    resultText += `[🤖 Deep answer]: ${
-      typeof data.answer === "string"
-        ? data.answer
-        : JSON.stringify(data.answer, null, 2)
-    }\n\n`;
-  }
 
   if (Array.isArray(data.results) && data.results.length > 0) {
     const formattedResults = data.results
@@ -206,13 +199,21 @@ export function formatExaResponse(data: ExaResponse): string {
       .join("\n\n");
 
     resultText += `Search results:\n${formattedResults}`;
-  } else if (!data.answer) {
-    resultText +=
-      "No relevant web results found. Full response:\n" +
-      JSON.stringify(data, null, 2);
+  } else {
+    resultText += "No relevant web results found.\n";
   }
 
-  return resultText;
+  if (data.output) {
+    const content = data.output.content;
+    resultText += `\n[Structured output]: ${
+      typeof content === "string" ? content : JSON.stringify(content ?? data.output)
+    }\n`;
+    if (data.output.grounding !== undefined) {
+      resultText += `[Grounding]: ${JSON.stringify(data.output.grounding)}\n`;
+    }
+  }
+
+  return resultText.trimEnd();
 }
 
 // ────────────────────────── MCP Server factory (SDK v2) ──────────────────────────
@@ -232,10 +233,11 @@ export function createServer(env: ServerEnv = {}): McpServer {
     "read_webpage",
     {
       description:
-        "Read the full text of a single known URL and return clean Markdown (supports web pages and PDFs). " +
+        "Fetch the content of a single known URL and return clean Markdown (supports web pages and PDFs); " +
+        "response text is capped at 200,000 characters. " +
         "Use this when you already have an exact URL and want its content; if you don't know where to look, use web_search first. " +
-        "Optional parameters let you control extraction: keep only part of the page, remove noise, wait for dynamic content, or change the output format. " +
-        "The returned text is capped at 200,000 characters; for very long pages use tokenBudget or targetSelector.",
+        "Optional parameters let you narrow or reformat the page (details below). " +
+        "For very long pages, narrow the content with targetSelector or removeSelector; tokenBudget rejects pages that exceed it with an error - it does not truncate.",
       inputSchema: z.object({
         url: z.string().min(1).max(2048).describe(
           "Full URL to read. Must include the scheme (http:// or https://), must be a public address (internal/loopback hosts are rejected), " +
@@ -243,12 +245,13 @@ export function createServer(env: ServerEnv = {}): McpServer {
             "Example: 'https://en.wikipedia.org/wiki/Artificial_intelligence'.",
         ),
         format: z
-          .enum(["markdown", "text", "html", "readerlm-v2"])
+          .enum(["markdown", "text", "html", "readerlm-v2", "frontmatter"])
           .optional()
           .describe(
             "Output format. Default 'markdown' (best for reading). " +
               "'text' (inner text, fewer tokens) | 'html' (raw HTML) | " +
-              "'readerlm-v2' (LLM-based conversion of complex pages, higher quality but ~3x slower and more expensive).",
+              "'readerlm-v2' (LLM-based conversion of complex pages, higher quality but ~3x slower and more expensive) | " +
+              "'frontmatter' (YAML title/description/url/publishedTime).",
           ),
         targetSelector: z.string().max(1000).optional().describe(
           "CSS selector; only the matching elements are returned, reducing noise and tokens. " +
@@ -268,10 +271,14 @@ export function createServer(env: ServerEnv = {}): McpServer {
         noCache: z.boolean().optional().describe(
           "If true, bypass Jina's cache and fetch the latest content (slower). Default false.",
         ),
-        engine: z.enum(["browser", "curl"]).optional().describe(
-          "Rendering engine: 'browser' (headless Chrome, executes JS, most accurate) | " +
-            "'curl' (fast, no JS). Default: auto (chosen automatically, usually no need to set).",
-        ),
+        engine: z
+          .enum(["auto", "browser", "curl", "cf-browser-rendering"])
+          .optional()
+          .describe(
+            "Rendering engine: 'auto' (default, chooses automatically) | " +
+              "'browser' (headless Chrome, executes JS, most accurate) | " +
+              "'curl' (fast, no JS) | 'cf-browser-rendering' (experimental Cloudflare rendering).",
+          ),
         tokenBudget: z.number().int().min(1).max(100_000).optional().describe(
           "Max token budget for the page. If exceeded, the request is rejected with an error (it does NOT truncate the result). " +
             "Use to guard very long pages. Default: no limit.",
@@ -286,7 +293,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           content: [
             {
               type: "text",
-              text: "Invalid url: only public http:// or https:// URLs are allowed (no user:pass credentials, no internal/loopback hosts).",
+              text: "Invalid url: only public http:// or https:// URLs up to 2048 characters are allowed (no user:pass credentials, no internal/loopback hosts).",
             },
           ],
           isError: true,
@@ -341,7 +348,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         "The response also echoes the params used (as JSON) so you can verify the call.",
       inputSchema: z.object({
         query: z.string().min(1).max(500).describe(
-          "Natural-language search query. Examples: '2024 AI agent trends' or 'how to deploy a remote MCP server'.",
+          "Natural-language search query (max 500 characters). Examples: '2024 AI agent trends' or 'how to deploy a remote MCP server'.",
         ),
         type: z
           .enum(["instant", "fast", "auto", "deep-lite", "deep", "deep-reasoning"])
@@ -350,7 +357,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
             "Search type, trading latency vs depth: " +
               "'instant' (~250ms, real-time) | 'fast' (~450ms) | 'auto' (default, ~1s) | " +
               "'deep-lite' (~4s, light synthesis) | 'deep' (~4-15s, multi-step research + synthesis) | " +
-              "'deep-reasoning' (~12-40s, strongest reasoning).",
+              "'deep-reasoning' (~12-40s, strongest reasoning). Deep variants incur higher API cost.",
           ),
         systemPrompt: z.string().max(2000).optional().describe(
           "Extra instructions guiding synthesis and search planning. Most effective with the deep variants, summary, or outputSchema. " +
@@ -360,7 +367,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           "Two-letter ISO country code (uppercase) for country-specific results. Examples: 'US', 'CN'.",
         ),
         numResults: z.number().int().min(1).max(100).optional().describe(
-          "Number of results, 1-100. Default 10. Results beyond 10 incur extra cost.",
+          "Number of results, 1-100. Default 10. Results beyond 10 incur extra API cost.",
         ),
         category: z
           .enum(["company", "publication", "news", "personal site", "financial report", "people"])
@@ -375,22 +382,24 @@ export function createServer(env: ServerEnv = {}): McpServer {
           "Exclude these domains from results. Not supported with category 'company' or 'people'.",
         ),
         startPublishedDate: z.string().max(20).optional().describe(
-          "Only include results published on or after this date (ISO 8601). Examples: '2025-01-01', '2025-01-01T00:00:00.000Z'.",
+          "Only include results published on or after this date (ISO 8601). " +
+            "Examples: '2025-01-01', '2025-01-01T00:00:00.000Z'. Ignored when category is 'company' or 'people'.",
         ),
         endPublishedDate: z.string().max(20).optional().describe(
-          "Only include results published on or before this date (ISO 8601).",
+          "Only include results published on or before this date (ISO 8601). Ignored when category is 'company' or 'people'.",
         ),
         contents: z.json().optional().describe(
-          "Control how much page content to fetch (directly affects token cost):\n" +
+          "Control how much page content to fetch (directly affects token cost; maxCharacters is a character limit, not tokens):\n" +
             '1. highlights (recommended, ~10x cheaper): {"highlights": {"maxCharacters": 4000}}\n' +
             '2. summary (per-result AI summary, extra cost): {"summary": {"query": "key points"}}\n' +
             '3. text (full text, most expensive): {"text": {"maxCharacters": 2000}}\n' +
             "If omitted, the server defaults to {\"text\": {\"maxCharacters\": 2000}}.",
         ),
         outputSchema: z.json().optional().describe(
-          "JSON Schema to get a structured answer; works with all search types and adds ~2s latency. " +
-            "Returns output.content plus output.grounding (per-field citations with confidence). " +
-            "Example for a CEO lookup: {\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"name\"]}.",
+          "Pass a JSON Schema to get a structured answer; works with all search types and adds ~2s latency. " +
+            "The answer is embedded in the response text as JSON (an 'output' field with content and per-field grounding citations), " +
+            "not returned as a separate structured result. " +
+            "Example: {\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"name\"]}.",
         ),
       }),
     },

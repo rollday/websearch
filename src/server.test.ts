@@ -104,10 +104,12 @@ describe("buildExaPayload", () => {
 
 // ───────────────────────── 纯函数：formatExaResponse ─────────────────────────
 describe("formatExaResponse", () => {
-  it("展示 resolvedQuery 与 answer", () => {
-    const t = formatExaResponse({ resolvedQuery: "q", answer: "42" });
-    assert.match(t, /Resolved query/);
-    assert.match(t, /Deep answer/);
+  it("输出 outputSchema 的结构化结果与 grounding", () => {
+    const t = formatExaResponse({
+      output: { content: "42", grounding: [{ field: "name", confidence: "high" }] },
+    });
+    assert.match(t, /Structured output/);
+    assert.match(t, /Grounding/);
   });
 
   it("格式化结果列表", () => {
@@ -162,5 +164,6 @@ describe("createServer", () => {
     assert.equal(typeof server.registerTool, "function");
   });
 });
+
 
 
