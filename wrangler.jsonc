@@ -8,13 +8,17 @@
   "routes": [
     { "pattern": "websearch.rollday.site", "custom_domain": true }
   ],
+  "ai": { "binding": "AI" },
   "vars": {
     "JINA_BASE_URL": "https://r.jina.ai",
     "CORS_ORIGIN": "*",
     "ALLOWED_HOSTS": "",
-    "FETCH_TIMEOUT_MS": 60000
+    "FETCH_TIMEOUT_MS": 60000,
+    "LLM_BASE_URL": "",
+    "LLM_MODEL": "@cf/google/gemma-4-26b-a4b-it"
   },
   "observability": {
     "enabled": true
   }
 }
+

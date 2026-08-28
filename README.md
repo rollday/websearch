@@ -22,6 +22,9 @@
 | `CORS_ORIGIN` | Var | 允许的 CORS 来源（单一值），默认 `*`；设为具体来源时其 hostname 也会进入 Origin 校验白名单 |
 | `ALLOWED_HOSTS` | Var | 额外允许的 Host（逗号分隔） |
 | `FETCH_TIMEOUT_MS` | Var | 上游(Jina/Exa)请求超时毫秒，默认 60000 |
+| `LLM_API_KEY` | Secret | 可选：自带 Key 的整体摘要（OpenAI 兼容），设置后优先于 Workers AI |
+| `LLM_BASE_URL` | Var | 可选：BYOK 的 API 根地址，如 `https://api.openai.com` |
+| `LLM_MODEL` | Var | 可选：BYOK 模型名；默认 Workers AI `@cf/google/gemma-4-26b-a4b-it` |
 
 > 密钥不写入仓库：用 `wrangler secret put <NAME>` 设置。本地开发复制 `.env.example` 为 `.dev.vars`。
 

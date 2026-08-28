@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildJinaHeaders,
@@ -6,6 +6,8 @@ import {
   formatExaResponse,
   getJinaBaseUrl,
   parseTargetUrl,
+  buildSummaryPrompt,
+  summarizeResults,
   createServer,
 } from "./server.js";
 import { constantTimeEqual, extractApiKey } from "./worker.js";
@@ -173,5 +175,50 @@ describe("createServer", () => {
   });
 });
 
+// ───────────────────────── Summarization ─────────────────────────
+describe("summarizeResults", () => {
+  const results = [{ title: "A", url: "https://a.com", text: "hello world" }];
+  const originalFetch = globalThis.fetch;
 
+  after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("buildSummaryPrompt 包含标题与 URL", () => {
+    const p = buildSummaryPrompt(results);
+    assert.match(p, /A/);
+    assert.match(p, /https:\/\/a\.com/);
+  });
+
+  it("无 LLM 配置时返回 null", async () => {
+    assert.equal(await summarizeResults({}, results), null);
+  });
+
+  it("BYOK 模式调用 OpenAI 兼容端点并 trim", async () => {
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      assert.match(url, /\/v1\/chat\/completions$/);
+      return Promise.resolve(
+        new Response(JSON.stringify({ choices: [{ message: { content: "  A nice summary.  " } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ) as Promise<Response>;
+    }) as typeof fetch;
+    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", LLM_MODEL: "m" }, results);
+    assert.equal(s, "A nice summary.");
+  });
+
+  it("Workers AI 模式使用 AI binding", async () => {
+    const ai = { run: async () => ({ response: "Short summary" }) };
+    const s = await summarizeResults({ AI: ai }, results);
+    assert.equal(s, "Short summary");
+  });
+
+  it("BYOK 上游失败时返回 null", async () => {
+    globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
+    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
+    assert.equal(s, null);
+  });
+});
 
