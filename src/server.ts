@@ -312,11 +312,11 @@ const SUMMARIZE_RETRY_SYSTEM =
   "Do not stop early - finish the whole brief.";
 
 /** True when an LLM summary looks complete enough to use (not truncated). */
-export function isUsableSummary(text: string, finish?: string): boolean {
+export function isUsableSummary(text: string, finish?: string, minLength = 60): boolean {
   const t = text.trim();
   if (!t) return false;
   if (finish === "length") return false;
-  if (t.length < 60) return false;
+  if (t.length < minLength) return false;
   // must end with sentence-final punctuation or a list marker, not cut off mid-sentence
   return /[.!?…"\]}»]$/.test(t) || /[•*\-–]\s*$/.test(t) || t.endsWith(":");
 }
@@ -337,7 +337,7 @@ async function runLLM(
       const runOnce = async (msgs: { role: string; content: string }[]) => {
         const out = (await aiBinding.run(model, {
           messages: msgs,
-          max_completion_tokens: 700,
+          max_completion_tokens: 1200,
         })) as {
           response?: string;
           result?: string;
@@ -385,7 +385,7 @@ async function runLLM(
             "Content-Type": "application/json",
             Authorization: "Bearer " + env.LLM_API_KEY,
           },
-          body: JSON.stringify({ model, messages, max_tokens: 700 }),
+          body: JSON.stringify({ model, messages, max_tokens: 1200 }),
           signal: AbortSignal.timeout(fetchTimeout(env)),
           // avoid hanging on redirect loops; any 3xx is treated as a failure below
           redirect: "manual",
@@ -393,10 +393,14 @@ async function runLLM(
       );
       if (!resp.ok) throw new Error("LLM request failed: " + resp.status);
       const data = (await resp.json()) as {
-        choices?: { message?: { content?: unknown } }[];
+        choices?: { message?: { content?: unknown }; finish_reason?: string }[];
       };
       const text = data?.choices?.[0]?.message?.content;
-      if (typeof text === "string" && text.trim()) return text.trim();
+      if (typeof text === "string" && text.trim()) {
+        const finish = data?.choices?.[0]?.finish_reason;
+        if (!isUsableSummary(text, finish, 0)) throw new Error("BYOK output truncated or degenerate");
+        return text.trim();
+      }
     } catch (e) {
       console.error("[websearch] BYOK summarize failed:", e);
     }

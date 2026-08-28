@@ -284,6 +284,19 @@ describe("summarizeResults", () => {
     const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
     assert.equal(s, null);
   });
+  it("BYOK 输出被 max_tokens 截断时返回 null", async () => {
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "This summary got cut off at the max token limit and ends mid", finish_reason: "length" } }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ) as Promise<Response>) as typeof fetch;
+    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
+    assert.equal(s, null);
+  });
 });
 
 // ───────────────────────── summarizeText ─────────────────────────
