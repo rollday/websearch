@@ -305,6 +305,22 @@ export function buildSummaryPrompt(results: ExaResultItem[], maxResults = 8): st
  * OpenAI-compatible endpoint as fallback.
  * Returns the summary text, or null when no summarizer is configured or the call fails.
  */
+/** Simpler prompt used when gemma stops early (retry). */
+const SUMMARIZE_RETRY_SYSTEM =
+  "Write a complete, detailed brief (5-10 sentences) of the content below. " +
+  "Include key facts: dates, numbers, names, organizations. End with a Sources line. " +
+  "Do not stop early - finish the whole brief.";
+
+/** True when an LLM summary looks complete enough to use (not truncated). */
+export function isUsableSummary(text: string, finish?: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (finish === "length") return false;
+  if (t.length < 60) return false;
+  // must end with sentence-final punctuation or a list marker, not cut off mid-sentence
+  return /[.!?…"\]}»]$/.test(t) || /[•*\-–]\s*$/.test(t) || t.endsWith(":");
+}
+
 /**
  * Run an LLM chat completion. Priority: Workers AI binding (free-plan gemma) first,
  * then fall back to the bring-your-own-key OpenAI-compatible endpoint.
@@ -315,15 +331,43 @@ async function runLLM(
   messages: { role: string; content: string }[],
 ): Promise<string | null> {
   if (env.AI) {
+    const aiBinding = env.AI;
     try {
       const model = SUMMARIZE_MODEL_DEFAULT;
-      const out = (await env.AI.run(model, { messages, max_completion_tokens: 700 })) as {
-        response?: string;
-        result?: string;
-        choices?: { message?: { content?: string } }[];
+      const runOnce = async (msgs: { role: string; content: string }[]) => {
+        const out = (await aiBinding.run(model, {
+          messages: msgs,
+          max_completion_tokens: 700,
+        })) as {
+          response?: string;
+          result?: string;
+          choices?: { message?: { content?: string }; finish_reason?: string }[];
+        };
+        const raw =
+          out?.response ??
+          out?.result ??
+          out?.choices?.[0]?.message?.content;
+        return {
+          text: typeof raw === "string" ? raw.trim() : "",
+          finish: out?.choices?.[0]?.finish_reason,
+        };
       };
-      const text = out?.response ?? out?.result ?? out?.choices?.[0]?.message?.content;
-      if (typeof text === "string" && text.trim()) return text.trim();
+
+      let { text, finish } = await runOnce(messages);
+      // gemma sometimes stops right after a heading or mid-sentence; retry once
+      // with a shorter, more explicit prompt before falling back to BYOK.
+      if (!isUsableSummary(text, finish)) {
+        const retryMessages = messages.map((m) =>
+          m.role === "system"
+            ? { role: "system", content: SUMMARIZE_RETRY_SYSTEM }
+            : m,
+        );
+        const retried = await runOnce(retryMessages);
+        text = retried.text;
+        finish = retried.finish;
+      }
+      if (isUsableSummary(text, finish)) return text;
+      throw new Error("Workers AI summary truncated or too short");
     } catch (e) {
       console.error("[websearch] Workers AI summarize failed, falling back to BYOK:", e);
     }
