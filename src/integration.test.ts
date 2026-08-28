@@ -110,6 +110,32 @@ describe("auth", () => {
     assert.equal(res2.status, 200);
   });
 
+  it("错误 X-API-Key 被拒（401）", async () => {
+    const res = await post("/mcp", initializeBody, { "X-API-Key": "wrong" });
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get("www-authenticate") ?? "", /Bearer/i);
+  });
+
+  it("带 query 的 /mcp 同样要求鉴权", async () => {
+    const res = await post("/mcp?v=1", initializeBody);
+    assert.equal(res.status, 401);
+  });
+
+  it("HEAD /mcp 无鉴权被拒（401）", async () => {
+    const res = await worker.fetch(
+      new Request(`${BASE}/mcp`, { method: "HEAD", host: "websearch.rollday.site" } as any),
+      env,
+      {} as unknown,
+    );
+    assert.equal(res.status, 401);
+  });
+
+  it("未配置 MCP_API_KEY 时开放模式可通过", async () => {
+    const openEnv: Env = { ...env, MCP_API_KEY: "" };
+    const res = await post("/mcp", initializeBody, {}, openEnv);
+    assert.equal(res.status, 200);
+  });
+
   it("OPTIONS 预检不要求鉴权", async () => {
     const res = await worker.fetch(
       new Request(`${BASE}/mcp`, {
@@ -201,26 +227,53 @@ describe("MCP tool calls (mocked external network)", () => {
   });
 
   it("上游 5xx 时返回 isError", async () => {
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.startsWith("https://api.exa.ai/")) {
-        return Promise.resolve(
-          new Response("boom", { status: 500, headers: { "content-type": "text/plain" } }),
-        ) as Promise<Response>;
-      }
-      return Promise.resolve(new Response("boom", { status: 502 })) as Promise<Response>;
-    }) as typeof fetch;
+    const mock5xx = (() => {
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.startsWith("https://api.exa.ai/")) {
+          return Promise.resolve(
+            new Response("boom", { status: 500, headers: { "content-type": "text/plain" } }),
+          ) as Promise<Response>;
+        }
+        return Promise.resolve(new Response("boom", { status: 502 })) as Promise<Response>;
+      }) as typeof fetch;
+    }) as () => void;
 
+    try {
+      mock5xx();
+      const res = await post(
+        "/mcp",
+        { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "web_search", arguments: { query: "hi" } } },
+        { Authorization: "Bearer top-secret" },
+      );
+      const body = await sseJson(res);
+      assert.equal(body.result.isError, true);
+      assert.match(body.result.content[0].text, /Exa API 请求失败: 500/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("callTool(read_webpage) 拒绝 screenshot 格式", async () => {
     const res = await post(
       "/mcp",
-      { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "web_search", arguments: { query: "hi" } } },
+      { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "read_webpage", arguments: { url: "https://a.com", format: "screenshot" } } },
       { Authorization: "Bearer top-secret" },
     );
     const body = await sseJson(res);
     assert.equal(body.result.isError, true);
-    assert.match(body.result.content[0].text, /Exa API 请求失败: 500/);
+    assert.match(body.result.content[0].text, /screenshot/);
+  });
 
-    globalThis.fetch = originalFetch;
+  it("callTool(read_webpage) 拒绝私网 URL", async () => {
+    const res = await post(
+      "/mcp",
+      { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "read_webpage", arguments: { url: "http://127.0.0.1" } } },
+      { Authorization: "Bearer top-secret" },
+    );
+    const body = await sseJson(res);
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /无效的 url/);
   });
 
   it("缺少必填参数时返回错误", async () => {
@@ -233,4 +286,5 @@ describe("MCP tool calls (mocked external network)", () => {
     assert.ok(body.error || body.result?.isError);
   });
 });
+
 

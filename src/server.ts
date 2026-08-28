@@ -6,19 +6,22 @@ export interface ServerEnv {
   EXA_API_KEY?: string;
   JINA_API_KEY?: string;
   JINA_BASE_URL?: string;
-  /** 上游请求超时（毫秒），默认 90000 */
+  /** 上游请求超时（毫秒），默认 60000 */
   FETCH_TIMEOUT_MS?: string | number;
 }
 
 export function getJinaBaseUrl(env: ServerEnv): string {
-  return env.JINA_BASE_URL?.trim() || "https://r.jina.ai";
+  return (env.JINA_BASE_URL?.trim() || "https://r.jina.ai").replace(/\/+$/, "");
 }
 
 function fetchTimeout(env: ServerEnv): number {
   const raw = env.FETCH_TIMEOUT_MS;
   const n = typeof raw === "number" ? raw : Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : 90_000;
+  return Number.isFinite(n) && n > 0 ? n : 60_000;
 }
+
+/** Jina 返回正文的本地最大字符数（防超大页面耗尽 Free 计划 CPU/内存）。 */
+const MAX_RESPONSE_CHARS = 200_000;
 
 // read_webpage 的可选参数 → Jina Reader X-Header 映射表
 const JINA_HEADER_MAP: Record<string, string> = {
@@ -51,11 +54,56 @@ interface ExaResponse {
 
 // ────────────────────────── 纯函数（便于测试） ──────────────────────────
 
+/** 判断 host 是否为私网/回环/链路本地等不应让 Jina 代取的目标。 */
+function isBlockedHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  // 十进制/十六进制整数形式的 IPv4（如 2130706433、0x7f000001）
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(h)) return true;
+
+  // IPv4 字面量
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const nums = v4.slice(1).map(Number);
+    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
+      return true; // 非法八位组
+    }
+    const a = nums[0]!;
+    const b = nums[1]!;
+    const c = nums[2]!;
+    const d = nums[3]!;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10/8
+    if (a === 127) return true; // 127/8 回环
+    if (a === 169 && b === 254) return true; // 169.254/16 link-local
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 168) return true; // 192.168/16
+    if (a >= 224) return true; // 组播/保留
+    return false;
+  }
+
+  // IPv6 字面量（hostname 可能带方括号，先去掉）
+  if (h.includes(":")) {
+    const ip6 = h.replace(/^\[|\]$/g, "");
+    const v6map = /::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip6);
+    if (v6map) return isBlockedHost(v6map.slice(1).join("."));
+    return (
+      ip6 === "::" ||
+      ip6 === "::1" ||
+      ip6.startsWith("fe80:") ||
+      ip6.startsWith("fc") ||
+      ip6.startsWith("fd")
+    );
+  }
+  return false;
+}
+
 /**
  * 校验 read_webpage 的 url：
  * - 必须能解析为 URL
  * - 仅允许 http:/https:
  * - 拒绝携带 userinfo（user:pass@）
+ * - 拒绝私网/回环/链路本地/本机等目标（防经 Jina 的内网 SSRF）
  * - 长度上限 2048
  * 通过后返回规范化 URL，失败返回 null。
  */
@@ -69,6 +117,7 @@ export function parseTargetUrl(input: string): URL | null {
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (url.username || url.password) return null;
+  if (isBlockedHost(url.hostname)) return null;
   return url;
 }
 
@@ -188,7 +237,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         "可选参数让你自主控制抓取方式：只取正文、去除噪音、等待动态加载、更换输出格式等。",
       inputSchema: z.object({
         url: z.string().min(1).max(2048).describe(
-          "要读取的完整 URL，必须包含协议头（http:// 或 https://）。" +
+          "要读取的完整 URL，必须包含协议头（http:// 或 https://），且不能是内网/本机地址。" +
             "例如 'https://en.wikipedia.org/wiki/Artificial_intelligence'。",
         ),
         format: z
@@ -247,7 +296,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           content: [
             {
               type: "text",
-              text: "无效的 url：仅支持 http:// 或 https://，且不能包含用户名/密码。",
+              text: "无效的 url：仅支持 http:// 或 https:// 的公网地址，且不能包含用户名/密码或指向内网/本机。",
             },
           ],
           isError: true,
@@ -270,7 +319,10 @@ export function createServer(env: ServerEnv = {}): McpServer {
             `Jina Reader 请求失败: ${response.status} - ${errText}`,
           );
         }
-        const markdownContent = await response.text();
+        const markdownContent = (await response.text()).slice(
+          0,
+          MAX_RESPONSE_CHARS,
+        );
         return { content: [{ type: "text", text: markdownContent }] };
       } catch (error: unknown) {
         return {
@@ -402,3 +454,5 @@ export function createServer(env: ServerEnv = {}): McpServer {
 
   return server;
 }
+
+

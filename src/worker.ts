@@ -8,7 +8,7 @@ export interface Env extends ServerEnv {
   ALLOWED_HOSTS?: string;
 }
 
-// 部署后固定使用的自定义域名（用于 Host 校验）
+// 部署后固定使用的自定义域名（用于 Host 校验；改域名时需同步改这里与 wrangler.jsonc）
 const CUSTOM_HOSTNAME = "websearch.rollday.site";
 
 const SERVER_NAME = "websearch";
@@ -55,10 +55,10 @@ export function extractApiKey(request: Request): string {
   return xApiKey?.trim() ?? "";
 }
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
 
@@ -69,6 +69,23 @@ function allowedHostnames(env: Env): string[] {
     if (host) hosts.push(host);
   }
   return hosts;
+}
+
+/**
+ * 由 CORS_ORIGIN 推导 Origin 校验白名单：
+ * - 默认/`*`：保持开放（鉴权由 MCP_API_KEY 负责），返回 "*"
+ * - 具体来源（如 https://app.example.com）：只放行该 hostname 的浏览器 Origin
+ */
+function allowedOriginHostnames(env: Env): string[] | "*" {
+  const origin = env.CORS_ORIGIN?.trim();
+  if (!origin || origin === "*") return "*";
+  try {
+    const host = new URL(origin).hostname;
+    if (host) return [host];
+  } catch {
+    // 非法值回退为开放
+  }
+  return "*";
 }
 
 // ────────────────────────── Worker 入口 ──────────────────────────
@@ -111,7 +128,11 @@ const worker = {
       if (request.method !== "OPTIONS" && mcpApiKey) {
         const provided = extractApiKey(request);
         if (!provided || !constantTimeEqual(provided, mcpApiKey)) {
-          return json({ error: "Unauthorized: missing or invalid API key" }, 401);
+          return json(
+            { error: "Unauthorized: missing or invalid API key" },
+            401,
+            { "WWW-Authenticate": "Bearer" },
+          );
         }
       }
 
@@ -119,8 +140,7 @@ const worker = {
         route: MCP_ROUTE,
         corsOptions: { origin: env.CORS_ORIGIN || "*" },
         allowedHostnames: allowedHostnames(env),
-        // 与旧版 CORS * 行为一致：允许任意 Origin（鉴权由 MCP_API_KEY 负责）
-        allowedOriginHostnames: "*",
+        allowedOriginHostnames: allowedOriginHostnames(env),
       });
       // 类型上：本地测试(Node/undici)与 workerd(workers-types) 的 Request 结构略有差异，
       // 运行时完全兼容，这里用 any 桥接两个全局类型体系。

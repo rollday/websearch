@@ -19,9 +19,9 @@
 | `JINA_API_KEY` | Secret | Jina Reader API Key（可选；不设置则匿名访问） |
 | `MCP_API_KEY` | Secret | 客户端鉴权 Key（生产强烈建议设置） |
 | `JINA_BASE_URL` | Var | Jina Reader 地址，默认 `https://r.jina.ai`，可改镜像如 `https://r.jinaai.cn` |
-| `CORS_ORIGIN` | Var | 允许的 CORS 来源（单一值），默认 `*` |
+| `CORS_ORIGIN` | Var | 允许的 CORS 来源（单一值），默认 `*`；设为具体来源时其 hostname 也会进入 Origin 校验白名单 |
 | `ALLOWED_HOSTS` | Var | 额外允许的 Host（逗号分隔） |
-| `FETCH_TIMEOUT_MS` | Var | 上游(Jina/Exa)请求超时毫秒，默认 90000 |
+| `FETCH_TIMEOUT_MS` | Var | 上游(Jina/Exa)请求超时毫秒，默认 60000 |
 
 > 密钥不写入仓库：用 `wrangler secret put <NAME>` 设置。本地开发复制 `.env.example` 为 `.dev.vars`。
 
@@ -95,3 +95,4 @@ src/
 - 鉴权：未携带 `Authorization: Bearer <MCP_API_KEY>` 或 `X-API-Key` 时返回 401。
 - WAF：已在 `rollday.site` zone 为 `websearch.rollday.site` 添加 skip 规则（跳过 sbfm/ratelimit/firewall_managed 与安全级别/BIC 等），规避托管质询。
 - 注意：该 zone 的 Bot 防护会对 `curl`/`python-requests` 等已知爬虫 UA 返回 403 托管质询（与 claude-cosplay 等既有域名一致）；真实 MCP 客户端（Codex/Claude/Cursor 的 UA）不受影响，测试时可用浏览器 UA 或直接接客户端。
+

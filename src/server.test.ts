@@ -68,6 +68,24 @@ describe("parseTargetUrl", () => {
   it("拒绝超长 URL", () => {
     assert.equal(parseTargetUrl(`https://a.com/${"x".repeat(2100)}`), null);
   });
+
+  it("拒绝私网/回环/链路本地/本机地址", () => {
+    assert.equal(parseTargetUrl("http://127.0.0.1"), null);
+    assert.equal(parseTargetUrl("http://10.0.0.1"), null);
+    assert.equal(parseTargetUrl("http://172.16.0.1"), null);
+    assert.equal(parseTargetUrl("http://192.168.1.1"), null);
+    assert.equal(parseTargetUrl("http://169.254.169.254"), null);
+    assert.equal(parseTargetUrl("http://0.0.0.0"), null);
+    assert.equal(parseTargetUrl("http://localhost"), null);
+    assert.equal(parseTargetUrl("http://[::1]"), null);
+    assert.equal(parseTargetUrl("http://2130706433"), null); // 127.0.0.1 十进制
+    assert.equal(parseTargetUrl("http://0x7f000001"), null); // 127.0.0.1 十六进制
+  });
+
+  it("放行公网地址", () => {
+    assert.equal(parseTargetUrl("http://8.8.8.8")?.href, "http://8.8.8.8/");
+    assert.equal(parseTargetUrl("https://example.com")?.href, "https://example.com/");
+  });
 });
 
 // ───────────────────────── 纯函数：buildExaPayload ─────────────────────────
@@ -144,3 +162,4 @@ describe("createServer", () => {
     assert.equal(typeof server.registerTool, "function");
   });
 });
+
