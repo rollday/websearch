@@ -10,7 +10,6 @@ import {
   summarizeResults,
   summarizeText,
   createServer,
-  isUsableSummary,
 } from "./server.js";
 import { constantTimeEqual, extractApiKey } from "./worker.js";
 
@@ -217,84 +216,35 @@ describe("summarizeResults", () => {
     assert.equal(s, "Artificial intelligence is transforming many industries. Key trends include faster models and wider adoption by businesses and researchers.");
   });
 
-  it("isUsableSummary 判定完整/截断输出", () => {
-    assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", undefined), true);
-    assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", "stop"), true);
-    assert.equal(isUsableSummary("Lead sentence.\\n\\n* Bullet one.\\n* Bullet two.\\n\\nSources: a.com, b.com", undefined), true);
-    assert.equal(isUsableSummary("A complete summary. It covers all the key points and ends properly.", "length"), false);
-    assert.equal(isUsableSummary("Brief: Open vs closed AI\nThe debate over open versus closed", undefined), false);
-    assert.equal(isUsableSummary("short", undefined), false);
-    assert.equal(isUsableSummary("", undefined), false);
-  });
-
-  it("Workers AI 输出截断时用简化提示词重试", async () => {
-    let calls = 0;
-    const ai = {
-      run: async (_model: string, inputs: any) => {
-        calls += 1;
-        const sys = inputs.messages.find((m: any) => m.role === "system").content;
-        if (calls === 1) return { response: "Brief: Open vs closed AI\nThe debate over open versus closed" };
-        assert.match(sys, /Do not stop early/);
-        return { response: "A complete retried summary. It covers all the key facts and ends with a period." };
-      },
-    };
-    const s = await summarizeResults({ AI: ai }, results);
-    assert.equal(s, "A complete retried summary. It covers all the key facts and ends with a period.");
-    assert.equal(calls, 2);
-  });
-
-  it("Workers AI 重试后仍过短则回退 BYOK", async () => {
+  it("两者都配置时 BYOK 优先（不调用 Workers AI）", async () => {
+    let aiCalled = false;
     globalThis.fetch = (() =>
       Promise.resolve(
-        new Response(JSON.stringify({ choices: [{ message: { content: "BYOK complete summary. It has enough detail to be usable." } }] }), {
+        new Response(JSON.stringify({ choices: [{ message: { content: "BYOK summary." } }] }), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
       ) as Promise<Response>) as typeof fetch;
-    const ai = { run: async () => ({ response: "Brief: X\nThe debate" }) };
+    const ai = {
+      run: async () => {
+        aiCalled = true;
+        return { response: "AI summary." };
+      },
+    };
     const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", AI: ai }, results);
-    assert.equal(s, "BYOK complete summary. It has enough detail to be usable.");
-  });
-
-  it("两者都配置时 Workers AI 优先（不调用 BYOK）", async () => {
-    let fetchCalled = false;
-    globalThis.fetch = (() => {
-      fetchCalled = true;
-      return Promise.resolve(
-        new Response(JSON.stringify({ choices: [{ message: { content: "BYOK" } }] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      ) as Promise<Response>;
-    }) as typeof fetch;
-    const ai = { run: async () => ({ response: "Artificial intelligence is transforming many industries. Key trends include faster models and wider adoption by businesses and researchers." }) };
-    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", AI: ai }, results);
-    assert.equal(s, "Artificial intelligence is transforming many industries. Key trends include faster models and wider adoption by businesses and researchers.");
-    assert.equal(fetchCalled, false);
+    assert.equal(s, "BYOK summary.");
+    assert.equal(aiCalled, false);
   });
 
   it("BYOK 失败时回退到 Workers AI", async () => {
     globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
-    const ai = { run: async () => ({ response: "Artificial intelligence is transforming many industries. Key trends include faster models and wider adoption by businesses and researchers." }) };
+    const ai = { run: async () => ({ response: "Fallback from AI." }) };
     const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", AI: ai }, results);
-    assert.equal(s, "Artificial intelligence is transforming many industries. Key trends include faster models and wider adoption by businesses and researchers.");
+    assert.equal(s, "Fallback from AI.");
   });
 
   it("BYOK 上游失败时返回 null", async () => {
     globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
-    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
-    assert.equal(s, null);
-  });
-  it("BYOK 输出被 max_tokens 截断时返回 null", async () => {
-    globalThis.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            choices: [{ message: { content: "This summary got cut off at the max token limit and ends mid", finish_reason: "length" } }],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ) as Promise<Response>) as typeof fetch;
     const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
     assert.equal(s, null);
   });

@@ -302,23 +302,6 @@ export function buildSummaryPrompt(results: ExaResultItem[], maxResults = 8): st
  * OpenAI-compatible endpoint as fallback.
  * Returns the summary text, or null when no summarizer is configured or the call fails.
  */
-/** Simpler prompt used when gemma stops early (retry). */
-const SUMMARIZE_RETRY_SYSTEM =
-  "Write a complete, detailed brief (5-10 sentences) of the content below. " +
-  "Include key facts: dates, numbers, names, organizations. End with a Sources line. " +
-  "Do not stop early - finish the whole brief.";
-
-/** True when an LLM summary looks complete enough to use (not truncated). */
-export function isUsableSummary(text: string, finish?: string, minLength = 60): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  if (finish === "length") return false;
-  if (t.length < minLength) return false;
-  // complete briefs often end with a "Sources:" line (no trailing period); otherwise
-  // require sentence-final punctuation or a list marker so mid-sentence cutoffs are rejected
-  return /Sources\s*:/i.test(t) || /[.!?…"\]}»]$/.test(t) || /[•*\-–]\s*$/.test(t) || t.endsWith(":");
-}
-
 /**
  * Run an LLM chat completion. Priority: Workers AI binding (free-plan gemma) first,
  * then fall back to the bring-your-own-key OpenAI-compatible endpoint.
@@ -328,49 +311,8 @@ async function runLLM(
   env: ServerEnv,
   messages: { role: string; content: string }[],
 ): Promise<string | null> {
-  if (env.AI) {
-    const aiBinding = env.AI;
-    try {
-      const model = SUMMARIZE_MODEL_DEFAULT;
-      const runOnce = async (msgs: { role: string; content: string }[]) => {
-        const out = (await aiBinding.run(model, {
-          messages: msgs,
-          max_completion_tokens: 1200,
-        })) as {
-          response?: string;
-          result?: string;
-          choices?: { message?: { content?: string }; finish_reason?: string }[];
-        };
-        const raw =
-          out?.response ??
-          out?.result ??
-          out?.choices?.[0]?.message?.content;
-        return {
-          text: typeof raw === "string" ? raw.trim() : "",
-          finish: out?.choices?.[0]?.finish_reason,
-        };
-      };
-
-      let { text, finish } = await runOnce(messages);
-      // gemma sometimes stops right after a heading or mid-sentence; retry once
-      // with a shorter, more explicit prompt before falling back to BYOK.
-      if (!isUsableSummary(text, finish)) {
-        const retryMessages = messages.map((m) =>
-          m.role === "system"
-            ? { role: "system", content: SUMMARIZE_RETRY_SYSTEM }
-            : m,
-        );
-        const retried = await runOnce(retryMessages);
-        text = retried.text;
-        finish = retried.finish;
-      }
-      if (isUsableSummary(text, finish)) return text;
-      throw new Error("Workers AI summary truncated or too short");
-    } catch (e) {
-      console.error("[websearch] Workers AI summarize failed, falling back to BYOK:", e);
-    }
-  }
-
+  // Priority: bring-your-own-key OpenAI-compatible endpoint (mimo via newapi) first,
+  // then the Workers AI binding (free gemma) as fallback.
   if (env.LLM_API_KEY && env.LLM_BASE_URL) {
     try {
       const model = env.LLM_MODEL || "gpt-4o-mini";
@@ -383,6 +325,7 @@ async function runLLM(
             "Content-Type": "application/json",
             Authorization: "Bearer " + env.LLM_API_KEY,
           },
+          // max_tokens must cover reasoning tokens too (mimo is a reasoning model)
           body: JSON.stringify({ model, messages, max_tokens: 4000 }),
           signal: AbortSignal.timeout(fetchTimeout(env)),
           // avoid hanging on redirect loops; any 3xx is treated as a failure below
@@ -391,16 +334,27 @@ async function runLLM(
       );
       if (!resp.ok) throw new Error("LLM request failed: " + resp.status);
       const data = (await resp.json()) as {
-        choices?: { message?: { content?: unknown }; finish_reason?: string }[];
+        choices?: { message?: { content?: unknown } }[];
       };
       const text = data?.choices?.[0]?.message?.content;
-      if (typeof text === "string" && text.trim()) {
-        const finish = data?.choices?.[0]?.finish_reason;
-        if (!isUsableSummary(text, finish, 0)) throw new Error("BYOK output truncated or degenerate");
-        return text.trim();
-      }
+      if (typeof text === "string" && text.trim()) return text.trim();
     } catch (e) {
-      console.error("[websearch] BYOK summarize failed:", e);
+      console.error("[websearch] BYOK summarize failed, falling back to Workers AI:", e);
+    }
+  }
+
+  if (env.AI) {
+    try {
+      const model = SUMMARIZE_MODEL_DEFAULT;
+      const out = (await env.AI.run(model, { messages, max_completion_tokens: 1200 })) as {
+        response?: string;
+        result?: string;
+        choices?: { message?: { content?: string } }[];
+      };
+      const text = out?.response ?? out?.result ?? out?.choices?.[0]?.message?.content;
+      if (typeof text === "string" && text.trim()) return text.trim();
+    } catch (e) {
+      console.error("[websearch] Workers AI summarize failed:", e);
     }
   }
 
@@ -510,7 +464,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         ),
         summarize: z.boolean().optional().describe(
           "Append a short AI summary of the page at the end, generated by an LLM " +
-            "(Workers AI by default, fallback to a configured bring-your-own LLM key). Default true; set false to skip. Adds latency and cost.",
+            "(bring-your-own LLM key if configured, else Workers AI). Default true; set false to skip. Adds latency and cost.",
         ),
       }),
     },
@@ -642,7 +596,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         ),
         summarize: z.boolean().optional().describe(
           "Append an overall summary of all results at the end, generated by an LLM " +
-            "(Workers AI by default, or a configured bring-your-own LLM key). Default true; set false to skip. Adds latency and cost.",
+            "(bring-your-own LLM key if configured, else Workers AI). Default true; set false to skip. Adds latency and cost.",
         ),
       }),
     },
