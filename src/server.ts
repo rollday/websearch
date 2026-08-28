@@ -332,7 +332,8 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
     }
 
     if (env.AI) {
-      const model = env.LLM_MODEL || SUMMARIZE_MODEL_DEFAULT;
+      // Workers AI fallback always uses the free-plan gemma model (LLM_MODEL is for BYOK).
+      const model = SUMMARIZE_MODEL_DEFAULT;
       const out = (await env.AI.run(model, { messages })) as {
         response?: string;
         result?: string;
@@ -611,5 +612,6 @@ export function createServer(env: ServerEnv = {}): McpServer {
 
   return server;
 }
+
 
 
