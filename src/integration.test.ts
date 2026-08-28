@@ -339,6 +339,37 @@ describe("MCP tool calls (mocked external network)", () => {
     }
   });
 
+  it("read_webpage summarize=true 追加页面摘要 (BYOK)", async () => {
+    const saved = globalThis.fetch;
+    try {
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("/v1/chat/completions")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ choices: [{ message: { content: "This page is about X." } }] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ) as Promise<Response>;
+        }
+        // Jina Reader
+        return Promise.resolve(new Response("# 页面正文", { status: 200 })) as Promise<Response>;
+      }) as typeof fetch;
+
+      const llmEnv: Env = { ...env, LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", LLM_MODEL: "m" };
+      const res = await post(
+        "/mcp",
+        { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "read_webpage", arguments: { url: "https://a.com", summarize: true } } },
+        { Authorization: "Bearer top-secret" },
+        llmEnv,
+      );
+      const body = await sseJson(res);
+      assert.match(body.result.content[0].text, /\[Page summary\]: This page is about X\./);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
   it("缺少必填参数时返回错误", async () => {
     const res = await post(
       "/mcp",

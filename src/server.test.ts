@@ -8,6 +8,7 @@ import {
   parseTargetUrl,
   buildSummaryPrompt,
   summarizeResults,
+  summarizeText,
   createServer,
 } from "./server.js";
 import { constantTimeEqual, extractApiKey } from "./worker.js";
@@ -229,3 +230,31 @@ describe("summarizeResults", () => {
   });
 });
 
+// ───────────────────────── summarizeText ─────────────────────────
+describe("summarizeText", () => {
+  const originalFetch = globalThis.fetch;
+
+  after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("无 LLM 配置时返回 null", async () => {
+    assert.equal(await summarizeText({}, "some text"), null);
+  });
+
+  it("空文本返回 null", async () => {
+    assert.equal(await summarizeText({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, "   "), null);
+  });
+
+  it("BYOK 模式返回页面摘要", async () => {
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ choices: [{ message: { content: "Page summary." } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )) as typeof fetch;
+    const s = await summarizeText({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, "long content here");
+    assert.equal(s, "Page summary.");
+  });
+});
