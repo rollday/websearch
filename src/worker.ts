@@ -18,11 +18,11 @@ const MCP_ROUTE = "/mcp";
 const TOOLS = [
   {
     name: "read_webpage",
-    description: "读取单个已知 URL 的正文，返回干净的 Markdown（支持网页和 PDF）。",
+    description: "Read the full text of a single known URL and return clean Markdown (web pages and PDFs).",
   },
   {
     name: "web_search",
-    description: "全网搜索引擎（基于 Exa），支持语义搜索、深度推理、地域过滤等。",
+    description: "Search the web with Exa: semantic search, deep reasoning, country filtering, and highlights/summary/full-text options.",
   },
 ];
 
@@ -101,7 +101,7 @@ const worker = {
     if (!mcpApiKey && !warnedNoAuth) {
       warnedNoAuth = true;
       console.warn(
-        "[websearch] 未配置 MCP_API_KEY，/mcp 将对所有人开放！生产环境请务必设置该密钥。",
+        "[websearch] MCP_API_KEY is not configured; /mcp is open to everyone. Set the secret in production!",
       );
     }
 
@@ -153,3 +153,4 @@ const worker = {
 };
 
 export default worker;
+

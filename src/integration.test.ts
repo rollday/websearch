@@ -199,7 +199,7 @@ describe("MCP tool calls (mocked external network)", () => {
     );
     const body = await sseJson(res);
     assert.equal(body.result.isError, true);
-    assert.match(body.result.content[0].text, /无效的 url/);
+    assert.match(body.result.content[0].text, /Invalid url/);
   });
 
   it("callTool(web_search) 返回格式化结果", async () => {
@@ -210,8 +210,8 @@ describe("MCP tool calls (mocked external network)", () => {
     );
     assert.equal(res.status, 200);
     const body = await sseJson(res);
-    assert.match(body.result.content[0].text, /已使用参数/);
-    assert.match(body.result.content[0].text, /标题: T/);
+    assert.match(body.result.content[0].text, /Params used/);
+    assert.match(body.result.content[0].text, /Title: T/);
   });
 
   it("缺少 EXA_API_KEY 时 web_search 返回 isError", async () => {
@@ -248,7 +248,7 @@ describe("MCP tool calls (mocked external network)", () => {
       );
       const body = await sseJson(res);
       assert.equal(body.result.isError, true);
-      assert.match(body.result.content[0].text, /Exa API 请求失败: 500/);
+      assert.match(body.result.content[0].text, /Exa API request failed: 500/);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -262,7 +262,7 @@ describe("MCP tool calls (mocked external network)", () => {
     );
     const body = await sseJson(res);
     assert.equal(body.result.isError, true);
-    assert.match(body.result.content[0].text, /screenshot/);
+    assert.match(body.result.content[0].text, /Invalid option|Invalid arguments/i);
   });
 
   it("callTool(read_webpage) 拒绝私网 URL", async () => {
@@ -273,7 +273,7 @@ describe("MCP tool calls (mocked external network)", () => {
     );
     const body = await sseJson(res);
     assert.equal(body.result.isError, true);
-    assert.match(body.result.content[0].text, /无效的 url/);
+    assert.match(body.result.content[0].text, /Invalid url/);
   });
 
   it("缺少必填参数时返回错误", async () => {
@@ -286,5 +286,8 @@ describe("MCP tool calls (mocked external network)", () => {
     assert.ok(body.error || body.result?.isError);
   });
 });
+
+
+
 
 

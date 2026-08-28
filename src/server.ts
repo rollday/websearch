@@ -1,12 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-// ────────────────────────── 环境配置 ──────────────────────────
+// ────────────────────────── Env ──────────────────────────
 export interface ServerEnv {
   EXA_API_KEY?: string;
   JINA_API_KEY?: string;
   JINA_BASE_URL?: string;
-  /** 上游请求超时（毫秒），默认 60000 */
+  /** Upstream request timeout in ms. Default 60000. */
   FETCH_TIMEOUT_MS?: string | number;
 }
 
@@ -20,10 +20,10 @@ function fetchTimeout(env: ServerEnv): number {
   return Number.isFinite(n) && n > 0 ? n : 60_000;
 }
 
-/** Jina 返回正文的本地最大字符数（防超大页面耗尽 Free 计划 CPU/内存）。 */
+/** Local cap on Jina markdown length (protects Free-plan CPU/memory on huge pages). */
 const MAX_RESPONSE_CHARS = 200_000;
 
-// read_webpage 的可选参数 → Jina Reader X-Header 映射表
+// read_webpage optional params -> Jina Reader X-Header map
 const JINA_HEADER_MAP: Record<string, string> = {
   format: "X-Respond-With",
   targetSelector: "X-Target-Selector",
@@ -35,7 +35,7 @@ const JINA_HEADER_MAP: Record<string, string> = {
   tokenBudget: "X-Token-Budget",
 };
 
-// Exa 结果字段的类型（只声明我们用到的部分）
+// Exa result fields we use
 interface ExaResultItem {
   title?: string;
   url?: string;
@@ -52,21 +52,21 @@ interface ExaResponse {
   results?: ExaResultItem[];
 }
 
-// ────────────────────────── 纯函数（便于测试） ──────────────────────────
+// ────────────────────────── Pure helpers ──────────────────────────
 
-/** 判断 host 是否为私网/回环/链路本地等不应让 Jina 代取的目标。 */
+/** True for private/loopback/link-local/localhost/numeric-IP hosts that Jina should not fetch. */
 function isBlockedHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost")) return true;
-  // 十进制/十六进制整数形式的 IPv4（如 2130706433、0x7f000001）
+  // Decimal/hex integer IPv4 forms (e.g. 2130706433, 0x7f000001)
   if (/^(0x[0-9a-f]+|\d+)$/i.test(h)) return true;
 
-  // IPv4 字面量
+  // IPv4 literal
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (v4) {
     const nums = v4.slice(1).map(Number);
     if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
-      return true; // 非法八位组
+      return true;
     }
     const a = nums[0]!;
     const b = nums[1]!;
@@ -74,15 +74,15 @@ function isBlockedHost(hostname: string): boolean {
     const d = nums[3]!;
     if (a === 0) return true; // 0.0.0.0/8
     if (a === 10) return true; // 10/8
-    if (a === 127) return true; // 127/8 回环
+    if (a === 127) return true; // 127/8 loopback
     if (a === 169 && b === 254) return true; // 169.254/16 link-local
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
     if (a === 192 && b === 168) return true; // 192.168/16
-    if (a >= 224) return true; // 组播/保留
+    if (a >= 224) return true; // multicast/reserved
     return false;
   }
 
-  // IPv6 字面量（hostname 可能带方括号，先去掉）
+  // IPv6 literal (hostname may include brackets)
   if (h.includes(":")) {
     const ip6 = h.replace(/^\[|\]$/g, "");
     const v6map = /::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip6);
@@ -99,13 +99,13 @@ function isBlockedHost(hostname: string): boolean {
 }
 
 /**
- * 校验 read_webpage 的 url：
- * - 必须能解析为 URL
- * - 仅允许 http:/https:
- * - 拒绝携带 userinfo（user:pass@）
- * - 拒绝私网/回环/链路本地/本机等目标（防经 Jina 的内网 SSRF）
- * - 长度上限 2048
- * 通过后返回规范化 URL，失败返回 null。
+ * Validate a read_webpage url:
+ * - must parse as a URL
+ * - http:/https: only
+ * - no userinfo (user:pass@)
+ * - reject private/loopback/link-local/localhost targets (SSRF guard via Jina)
+ * - length <= 2048
+ * Returns the normalized URL, or null when invalid.
  */
 export function parseTargetUrl(input: string): URL | null {
   if (!input || input.length > 2048) return null;
@@ -122,9 +122,9 @@ export function parseTargetUrl(input: string): URL | null {
 }
 
 /**
- * 把 AI 选择的可选参数映射成 Jina 的请求头。
- * 仅在传了值时附加；布尔 false / null / 未传一律跳过（Jina 默认即关闭）。
- * 未提供 jinaApiKey 时不带 Authorization，走 Jina 匿名模式（不消耗额度，但有速率限制）。
+ * Map AI-chosen optional params to Jina request headers.
+ * Only set when provided; boolean false / null / omitted are skipped (Jina default off).
+ * Without a jinaApiKey no Authorization header is sent (anonymous mode).
  */
 export function buildJinaHeaders(
   args: Record<string, unknown> | undefined,
@@ -144,8 +144,8 @@ export function buildJinaHeaders(
 }
 
 /**
- * 构造发给 Exa 的请求体：AI 传来的参数直接透传，
- * 仅在未指定 contents 时兜底取前 2000 字符正文，保证有实际内容可读。
+ * Build the Exa request body: pass through AI-chosen params verbatim.
+ * When contents is omitted, fall back to the first 2000 chars of text so results are readable.
  */
 export function buildExaPayload(
   args: Record<string, unknown> | undefined,
@@ -158,17 +158,17 @@ export function buildExaPayload(
 }
 
 /**
- * 把 Exa 的 JSON 响应格式化成给 LLM 阅读的文本。
- * 处理深度回答(answer)、解析查询(resolvedQuery)、结果列表及各类片段。
+ * Format an Exa response into text for the LLM.
+ * Handles the resolved query, the deep answer, and result lists with various snippets.
  */
 export function formatExaResponse(data: ExaResponse): string {
   let resultText = "";
 
   if (data.resolvedQuery) {
-    resultText += `[💡 Exa 解析查询]: ${data.resolvedQuery}\n\n`;
+    resultText += `[💡 Resolved query]: ${data.resolvedQuery}\n\n`;
   }
   if (data.answer) {
-    resultText += `[🤖 Exa 深度回答]: ${
+    resultText += `[🤖 Deep answer]: ${
       typeof data.answer === "string"
         ? data.answer
         : JSON.stringify(data.answer, null, 2)
@@ -179,42 +179,43 @@ export function formatExaResponse(data: ExaResponse): string {
     const formattedResults = data.results
       .map((item: ExaResultItem, index: number) => {
         let snippet = "";
-        if (item.text) snippet += `\n[正文/片段]: ${item.text}`;
+        if (item.text) snippet += `\n[Text]: ${item.text}`;
         if (item.highlights) {
-          snippet += `\n[高亮]: ${
+          snippet += `\n[Highlights]: ${
             Array.isArray(item.highlights)
               ? item.highlights.join("\n")
               : JSON.stringify(item.highlights)
           }`;
         }
         if (item.summary) {
-          snippet += `\n[总结]: ${
+          snippet += `\n[Summary]: ${
             typeof item.summary === "string"
               ? item.summary
               : JSON.stringify(item.summary)
           }`;
         }
-        if (item.author) snippet += `\n[作者]: ${item.author}`;
+        if (item.author) snippet += `\n[Author]: ${item.author}`;
         if (item.publishedDate) {
-          snippet += `\n[发布日期]: ${item.publishedDate}`;
+          snippet += `\n[Published]: ${item.publishedDate}`;
         }
 
-        return `[${index + 1}] 标题: ${item.title || "无标题"}\nURL: ${
+        return `[${index + 1}] Title: ${item.title || "Untitled"}\nURL: ${
           item.url || ""
         }${snippet}`;
       })
       .join("\n\n");
 
-    resultText += `搜索结果：\n${formattedResults}`;
+    resultText += `Search results:\n${formattedResults}`;
   } else if (!data.answer) {
     resultText +=
-      "没有找到相关网页结果。完整响应如下：\n" + JSON.stringify(data, null, 2);
+      "No relevant web results found. Full response:\n" +
+      JSON.stringify(data, null, 2);
   }
 
   return resultText;
 }
 
-// ────────────────────────── MCP Server 工厂（SDK v2） ──────────────────────────
+// ────────────────────────── MCP Server factory (SDK v2) ──────────────────────────
 
 export function createServer(env: ServerEnv = {}): McpServer {
   const jinaApiKey = env.JINA_API_KEY ?? "";
@@ -226,77 +227,66 @@ export function createServer(env: ServerEnv = {}): McpServer {
     version: "1.0.0",
   });
 
-  // ── 工具 1: read_webpage (Jina Reader) ──
+  // ── Tool 1: read_webpage (Jina Reader) ──
   server.registerTool(
     "read_webpage",
     {
       description:
-        "读取【单个已知 URL】的正文，返回干净的 Markdown（支持网页和 PDF）。" +
-        "当你已掌握明确网址、想获取其完整内容时用本工具；" +
-        "如果你还不知道去哪里找、需要先在全网搜索，请改用 web_search。" +
-        "可选参数让你自主控制抓取方式：只取正文、去除噪音、等待动态加载、更换输出格式等。",
+        "Read the full text of a single known URL and return clean Markdown (supports web pages and PDFs). " +
+        "Use this when you already have an exact URL and want its content; if you don't know where to look, use web_search first. " +
+        "Optional parameters let you control extraction: keep only part of the page, remove noise, wait for dynamic content, or change the output format. " +
+        "The returned text is capped at 200,000 characters; for very long pages use tokenBudget or targetSelector.",
       inputSchema: z.object({
         url: z.string().min(1).max(2048).describe(
-          "要读取的完整 URL，必须包含协议头（http:// 或 https://），且不能是内网/本机地址。" +
-            "例如 'https://en.wikipedia.org/wiki/Artificial_intelligence'。",
+          "Full URL to read. Must include the scheme (http:// or https://), must be a public address (internal/loopback hosts are rejected), " +
+            "must not contain user:pass credentials, and must be at most 2048 characters. " +
+            "Example: 'https://en.wikipedia.org/wiki/Artificial_intelligence'.",
         ),
         format: z
-          .enum(["markdown", "text", "html", "screenshot", "readerlm-v2"])
+          .enum(["markdown", "text", "html", "readerlm-v2"])
           .optional()
           .describe(
-            "输出格式，默认 'markdown'（最适合阅读）。" +
-              "'text'(纯文本，更省 token) | 'html'(原始 HTML) | " +
-              "'readerlm-v2'(复杂页面高质量转换，慢且耗约 3x token)。" +
-              "注意：'screenshot' 返回图片，无法以文本形式返回，请勿使用。",
+            "Output format. Default 'markdown' (best for reading). " +
+              "'text' (inner text, fewer tokens) | 'html' (raw HTML) | " +
+              "'readerlm-v2' (LLM-based conversion of complex pages, higher quality but ~3x slower and more expensive).",
           ),
         targetSelector: z.string().max(1000).optional().describe(
-          "CSS 选择器，只提取页面指定部分，可大幅减少噪音与 token。" +
-            "例如 'article' 或 '.main-content, #post-body'。",
+          "CSS selector; only the matching elements are returned, reducing noise and tokens. " +
+            "Example: 'article' or '.main-content, #post-body'.",
         ),
         removeSelector: z.string().max(1000).optional().describe(
-          "CSS 选择器，抓取前先移除这些元素（导航/广告/侧栏等）。" +
-            "例如 'nav, footer, .sidebar, #ads'。",
+          "CSS selector; matching elements (nav, footer, ads, etc.) are removed before extraction. " +
+            "Example: 'nav, footer, .sidebar, #ads'.",
         ),
         waitForSelector: z.string().max(1000).optional().describe(
-          "等待这些元素出现后再抓取，用于 JS 动态加载的页面。例如 '.article-body'。",
+          "Wait for this CSS selector to appear before returning (useful for JS-rendered pages). " +
+            "Example: '.article-body'.",
         ),
         withLinksSummary: z.boolean().optional().describe(
-          "为 true 时在结尾附上页面所有链接汇总，便于你判断下一步该读哪个 URL。默认 false。",
+          "If true, append a deduplicated list of page links at the end so you can decide what to read next. Default false.",
         ),
         noCache: z.boolean().optional().describe(
-          "为 true 时绕过缓存、强制抓取最新内容（更慢）。需要实时数据时才开，默认 false。",
+          "If true, bypass Jina's cache and fetch the latest content (slower). Default false.",
         ),
         engine: z.enum(["browser", "curl"]).optional().describe(
-          "渲染引擎：'browser'(完整浏览器，应对 JS 重或反爬页面，最准) | " +
-            "'curl'(纯 HTTP，最快)。默认自动选择，通常无需指定。",
+          "Rendering engine: 'browser' (headless Chrome, executes JS, most accurate) | " +
+            "'curl' (fast, no JS). Default: auto (chosen automatically, usually no need to set).",
         ),
         tokenBudget: z.number().int().min(1).max(100_000).optional().describe(
-          "本次请求的 token 上限，超出则请求失败。用于给超长页面兜底、控制成本。",
+          "Max token budget for the page. If exceeded, the request is rejected with an error (it does NOT truncate the result). " +
+            "Use to guard very long pages. Default: no limit.",
         ),
       }),
     },
     async (args) => {
-      // 图片格式无法以文本返回，直接提示
-      if (args.format === "screenshot") {
-        return {
-          content: [
-            {
-              type: "text",
-              text: "screenshot 格式返回图片，无法以文本形式返回，请改用 markdown / text / html / readerlm-v2。",
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      // URL 校验（防开放代理 / 内网 SSRF / userinfo 注入）
+      // URL validation (open-proxy / internal SSRF / userinfo guard)
       const targetUrl = parseTargetUrl(args.url);
       if (!targetUrl) {
         return {
           content: [
             {
               type: "text",
-              text: "无效的 url：仅支持 http:// 或 https:// 的公网地址，且不能包含用户名/密码或指向内网/本机。",
+              text: "Invalid url: only public http:// or https:// URLs are allowed (no user:pass credentials, no internal/loopback hosts).",
             },
           ],
           isError: true,
@@ -316,7 +306,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
         if (!response.ok) {
           const errText = (await response.text()).slice(0, 500);
           throw new Error(
-            `Jina Reader 请求失败: ${response.status} - ${errText}`,
+            `Jina Reader request failed: ${response.status} - ${errText}`,
           );
         }
         const markdownContent = (await response.text()).slice(
@@ -329,7 +319,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           content: [
             {
               type: "text",
-              text: `网页读取失败: ${
+              text: `Webpage read failed: ${
                 error instanceof Error ? error.message : String(error)
               }`,
             },
@@ -340,59 +330,67 @@ export function createServer(env: ServerEnv = {}): McpServer {
     },
   );
 
-  // ── 工具 2: web_search (Exa) ──
+  // ── Tool 2: web_search (Exa) ──
   server.registerTool(
     "web_search",
     {
       description:
-        "全网搜索引擎（基于 Exa）。当你【不知道信息在哪个网址、需要先检索】时用本工具；" +
-        "若已有明确 URL、只想读取其正文，请改用 read_webpage。" +
-        "你可自主组合参数：复杂问题用 type='deep-reasoning' 深挖；" +
-        "找特定国家的本地资讯传 userLocation；" +
-        "用 contents 决定获取高亮片段(highlights，最省 token)、AI 总结(summary)还是全文(text)。",
+        "Search the web with Exa. Use this when you don't know the exact URL yet; if you already have a URL and want its content, use read_webpage instead. " +
+        "Combine parameters as needed: type='deep-reasoning' for complex multi-step research, userLocation for country-specific results, " +
+        "contents to choose highlights (cheapest), summary, or full text. " +
+        "The response also echoes the params used (as JSON) so you can verify the call.",
       inputSchema: z.object({
         query: z.string().min(1).max(500).describe(
-          "搜索查询词，支持自然语言。例如：'养小龙虾潮流'或'2024年 AI Agent 进展'",
+          "Natural-language search query. Examples: '2024 AI agent trends' or 'how to deploy a remote MCP server'.",
         ),
-        type: z.string().max(50).optional().describe(
-          "搜索类型，按【延迟 ↔ 深度】权衡选择：" +
-            "'auto'(默认, ~1s, 自动路由最优策略) | 'instant'(~250ms, 实时场景) | " +
-            "'fast'(~450ms, 速度优先) | 'neural'(语义/embedding 搜索) | " +
-            "'deep-lite'(~4s, 轻度深挖) | 'deep'(综合搜索+查询扩展) | " +
-            "'deep-reasoning'(12-40s, 复杂问题深度推理, 最强但最慢)。",
-        ),
+        type: z
+          .enum(["instant", "fast", "auto", "deep-lite", "deep", "deep-reasoning"])
+          .optional()
+          .describe(
+            "Search type, trading latency vs depth: " +
+              "'instant' (~250ms, real-time) | 'fast' (~450ms) | 'auto' (default, ~1s) | " +
+              "'deep-lite' (~4s, light synthesis) | 'deep' (~4-15s, multi-step research + synthesis) | " +
+              "'deep-reasoning' (~12-40s, strongest reasoning).",
+          ),
         systemPrompt: z.string().max(2000).optional().describe(
-          "仅对 deep 系列(deep / deep-reasoning)生效：指导搜索规划与结果综合的方向。" +
-            "例如：'优先采用官方信源，避免重复结果'。",
+          "Extra instructions guiding synthesis and search planning. Most effective with the deep variants, summary, or outputSchema. " +
+            "Example: 'Prefer official sources and avoid duplicate results.'",
         ),
         userLocation: z.string().max(10).optional().describe(
-          "需要特定地域的结果时传入。两字母国家代码，例如 'CN', 'US'",
+          "Two-letter ISO country code (uppercase) for country-specific results. Examples: 'US', 'CN'.",
         ),
-        numResults: z.number().int().min(1).max(50).optional().describe("返回的结果数量，默认 10"),
-        category: z.string().max(50).optional().describe(
-          "只搜特定类型的数据。可选值：'company', 'people', 'research paper', 'news', 'pdf', 'github', 'tweet', 'personal site', 'financial report'",
+        numResults: z.number().int().min(1).max(100).optional().describe(
+          "Number of results, 1-100. Default 10. Results beyond 10 incur extra cost.",
         ),
+        category: z
+          .enum(["company", "publication", "news", "personal site", "financial report", "people"])
+          .optional()
+          .describe(
+            "Restrict results to a category. Note: 'company' and 'people' do not support date filters or excludeDomains.",
+          ),
         includeDomains: z.array(z.string().max(253)).max(20).optional().describe(
-          "仅在这些域名中搜索，例如 ['github.com', 'arxiv.org']",
+          "Only search within these domains. Supports 'example.com', 'example.com/path', and '*.example.com'. Max 20 entries.",
         ),
         excludeDomains: z.array(z.string().max(253)).max(20).optional().describe(
-          "从搜索结果中排除这些域名",
+          "Exclude these domains from results. Not supported with category 'company' or 'people'.",
         ),
         startPublishedDate: z.string().max(20).optional().describe(
-          "限制发布日期在此之后（ISO 8601格式，例如 '2024-01-01'）",
+          "Only include results published on or after this date (ISO 8601). Examples: '2025-01-01', '2025-01-01T00:00:00.000Z'.",
         ),
         endPublishedDate: z.string().max(20).optional().describe(
-          "限制发布日期在此之前（ISO 8601格式）",
+          "Only include results published on or before this date (ISO 8601).",
         ),
         contents: z.json().optional().describe(
-          "控制如何获取网页内容，直接影响 token 消耗，按需选择：\n" +
-            '1.（推荐）高亮片段，比全文省约 10x token: {"highlights": {"maxCharacters": 4000}}\n' +
-            '2. AI 总结: {"summary": {"query": "提取核心观点"}}\n' +
-            '3. 全文，最费 token、仅在确需通读时用: {"text": {"maxCharacters": 2000}}',
+          "Control how much page content to fetch (directly affects token cost):\n" +
+            '1. highlights (recommended, ~10x cheaper): {"highlights": {"maxCharacters": 4000}}\n' +
+            '2. summary (per-result AI summary, extra cost): {"summary": {"query": "key points"}}\n' +
+            '3. text (full text, most expensive): {"text": {"maxCharacters": 2000}}\n' +
+            "If omitted, the server defaults to {\"text\": {\"maxCharacters\": 2000}}.",
         ),
         outputSchema: z.json().optional().describe(
-          "需要结构化结果时传入 JSON Schema，Exa 会按此结构在 output 字段返回综合答案（配合 deep 系列效果最佳）。" +
-            '例如查 CEO: {"type":"object","properties":{"name":{"type":"string"},"title":{"type":"string"}},"required":["name"]}',
+          "JSON Schema to get a structured answer; works with all search types and adds ~2s latency. " +
+            "Returns output.content plus output.grounding (per-field citations with confidence). " +
+            "Example for a CEO lookup: {\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}},\"required\":[\"name\"]}.",
         ),
       }),
     },
@@ -400,7 +398,10 @@ export function createServer(env: ServerEnv = {}): McpServer {
       if (!exaApiKey) {
         return {
           content: [
-            { type: "text", text: "服务端未配置 EXA_API_KEY，无法使用搜索功能。" },
+            {
+              type: "text",
+              text: "EXA_API_KEY is not configured on the server; web_search is unavailable.",
+            },
           ],
           isError: true,
         };
@@ -421,18 +422,18 @@ export function createServer(env: ServerEnv = {}): McpServer {
 
         if (!response.ok) {
           const errText = (await response.text()).slice(0, 500);
-          throw new Error(`Exa API 请求失败: ${response.status} - ${errText}`);
+          throw new Error(`Exa API request failed: ${response.status} - ${errText}`);
         }
 
         const data = (await response.json()) as ExaResponse;
         const resultText = formatExaResponse(data);
 
         return {
-          // 把 AI 请求的原始 Payload 一并返回，方便在聊天记录里看清 AI 如何用参数
+          // Echo the params used so the caller can verify what was actually sent
           content: [
             {
               type: "text",
-              text: `已使用参数：${JSON.stringify(payload)}\n\n---\n\n${resultText}`,
+              text: `Params used: ${JSON.stringify(payload)}\n\n---\n\n${resultText}`,
             },
           ],
         };
@@ -441,7 +442,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           content: [
             {
               type: "text",
-              text: `搜索失败: ${
+              text: `Search failed: ${
                 error instanceof Error ? error.message : String(error)
               }`,
             },
@@ -454,5 +455,3 @@ export function createServer(env: ServerEnv = {}): McpServer {
 
   return server;
 }
-
-

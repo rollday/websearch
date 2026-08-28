@@ -106,22 +106,22 @@ describe("buildExaPayload", () => {
 describe("formatExaResponse", () => {
   it("展示 resolvedQuery 与 answer", () => {
     const t = formatExaResponse({ resolvedQuery: "q", answer: "42" });
-    assert.match(t, /Exa 解析查询/);
-    assert.match(t, /Exa 深度回答/);
+    assert.match(t, /Resolved query/);
+    assert.match(t, /Deep answer/);
   });
 
   it("格式化结果列表", () => {
     const t = formatExaResponse({
       results: [{ title: "标题A", url: "https://a.com", text: "正文" }],
     });
-    assert.match(t, /搜索结果/);
-    assert.match(t, /标题A/);
-    assert.match(t, /正文/);
+    assert.match(t, /Search results/);
+    assert.match(t, /Title: 标题A/);
+    assert.match(t, /Text]: 正文/);
   });
 
   it("空结果且无 answer 时给出兜底提示", () => {
     const t = formatExaResponse({ results: [] });
-    assert.match(t, /没有找到相关网页结果/);
+    assert.match(t, /No relevant web results found/);
   });
 });
 
@@ -162,4 +162,5 @@ describe("createServer", () => {
     assert.equal(typeof server.registerTool, "function");
   });
 });
+
 
