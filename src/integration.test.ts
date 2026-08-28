@@ -12,10 +12,16 @@ const env: Env = {
   CORS_ORIGIN: "*",
 };
 
+const envNoExa: Env = { ...env, EXA_API_KEY: "" };
 const BASE = "https://websearch.rollday.site";
 const originalFetch = globalThis.fetch;
 
-function post(path: string, body: unknown, headers: Record<string, string> = {}) {
+function post(
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  envOverride: Env = env,
+) {
   return worker.fetch(
     new Request(`${BASE}${path}`, {
       method: "POST",
@@ -27,7 +33,7 @@ function post(path: string, body: unknown, headers: Record<string, string> = {})
       },
       body: JSON.stringify(body),
     }),
-    env,
+    envOverride,
     {} as unknown,
   );
 }
@@ -67,6 +73,11 @@ describe("websearch worker endpoints", () => {
     const res = await worker.fetch(new Request(`${BASE}/nope`), env, {} as unknown);
     assert.equal(res.status, 404);
   });
+
+  it("/mcp/ 尾斜杠返回 404", async () => {
+    const res = await post("/mcp/", { jsonrpc: "2.0", id: 1, method: "initialize" });
+    assert.equal(res.status, 404);
+  });
 });
 
 // ───────────────────────── 鉴权测试 ─────────────────────────
@@ -97,6 +108,18 @@ describe("auth", () => {
     assert.equal(res.status, 200);
     const res2 = await post("/mcp", initializeBody, { "X-API-Key": "top-secret" });
     assert.equal(res2.status, 200);
+  });
+
+  it("OPTIONS 预检不要求鉴权", async () => {
+    const res = await worker.fetch(
+      new Request(`${BASE}/mcp`, {
+        method: "OPTIONS",
+        headers: { Origin: "https://app.example.com", "Access-Control-Request-Method": "POST", host: "websearch.rollday.site" },
+      }),
+      env,
+      {} as unknown,
+    );
+    assert.equal(res.status, 200);
   });
 });
 
@@ -142,6 +165,17 @@ describe("MCP tool calls (mocked external network)", () => {
     assert.equal(body.result.content[0].text, "# 页面正文");
   });
 
+  it("callTool(read_webpage) 拒绝非法协议 URL", async () => {
+    const res = await post(
+      "/mcp",
+      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read_webpage", arguments: { url: "ftp://a.com" } } },
+      { Authorization: "Bearer top-secret" },
+    );
+    const body = await sseJson(res);
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /无效的 url/);
+  });
+
   it("callTool(web_search) 返回格式化结果", async () => {
     const res = await post(
       "/mcp",
@@ -154,6 +188,41 @@ describe("MCP tool calls (mocked external network)", () => {
     assert.match(body.result.content[0].text, /标题: T/);
   });
 
+  it("缺少 EXA_API_KEY 时 web_search 返回 isError", async () => {
+    const res = await post(
+      "/mcp",
+      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "web_search", arguments: { query: "hi" } } },
+      { Authorization: "Bearer top-secret" },
+      envNoExa,
+    );
+    const body = await sseJson(res);
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /EXA_API_KEY/);
+  });
+
+  it("上游 5xx 时返回 isError", async () => {
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith("https://api.exa.ai/")) {
+        return Promise.resolve(
+          new Response("boom", { status: 500, headers: { "content-type": "text/plain" } }),
+        ) as Promise<Response>;
+      }
+      return Promise.resolve(new Response("boom", { status: 502 })) as Promise<Response>;
+    }) as typeof fetch;
+
+    const res = await post(
+      "/mcp",
+      { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "web_search", arguments: { query: "hi" } } },
+      { Authorization: "Bearer top-secret" },
+    );
+    const body = await sseJson(res);
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /Exa API 请求失败: 500/);
+
+    globalThis.fetch = originalFetch;
+  });
+
   it("缺少必填参数时返回错误", async () => {
     const res = await post(
       "/mcp",
@@ -164,3 +233,4 @@ describe("MCP tool calls (mocked external network)", () => {
     assert.ok(body.error || body.result?.isError);
   });
 });
+

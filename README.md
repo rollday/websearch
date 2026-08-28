@@ -19,8 +19,9 @@
 | `JINA_API_KEY` | Secret | Jina Reader API Key（可选；不设置则匿名访问） |
 | `MCP_API_KEY` | Secret | 客户端鉴权 Key（生产强烈建议设置） |
 | `JINA_BASE_URL` | Var | Jina Reader 地址，默认 `https://r.jina.ai`，可改镜像如 `https://r.jinaai.cn` |
-| `CORS_ORIGIN` | Var | 允许的 CORS 来源，默认 `*` |
+| `CORS_ORIGIN` | Var | 允许的 CORS 来源（单一值），默认 `*` |
 | `ALLOWED_HOSTS` | Var | 额外允许的 Host（逗号分隔） |
+| `FETCH_TIMEOUT_MS` | Var | 上游(Jina/Exa)请求超时毫秒，默认 90000 |
 
 > 密钥不写入仓库：用 `wrangler secret put <NAME>` 设置。本地开发复制 `.env.example` 为 `.dev.vars`。
 
@@ -84,3 +85,5 @@ src/
 - 本工程从 `mcp-web-agent-server`（Node/Express 版）迁移而来：改用 Workers 无状态模型，退役 Express/Docker/PM2，工具参数与行为保持一致。
 - 未配置 `EXA_API_KEY` 时 `web_search` 返回错误；`JINA_API_KEY` 不设置则匿名访问 Jina。
 - 测试通过 Node 直接调用 Worker handler（`agents` handler 依赖 Web 标准 API），无需启动 workerd。
+
+

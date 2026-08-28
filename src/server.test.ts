@@ -5,8 +5,10 @@ import {
   buildExaPayload,
   formatExaResponse,
   getJinaBaseUrl,
+  parseTargetUrl,
   createServer,
 } from "./server.js";
+import { constantTimeEqual, extractApiKey } from "./worker.js";
 
 const JINA_KEY = "test-jina-key";
 
@@ -40,6 +42,31 @@ describe("buildJinaHeaders", () => {
     );
     assert.equal(h["X-With-Links-Summary"], "true");
     assert.equal("X-No-Cache" in h, false);
+  });
+});
+
+// ───────────────────────── 纯函数：parseTargetUrl ─────────────────────────
+describe("parseTargetUrl", () => {
+  it("接受 http/https", () => {
+    assert.equal(parseTargetUrl("https://a.com/x")?.href, "https://a.com/x");
+    assert.equal(parseTargetUrl("http://a.com/x")?.href, "http://a.com/x");
+  });
+
+  it("拒绝非 http(s) 协议", () => {
+    assert.equal(parseTargetUrl("ftp://a.com"), null);
+    assert.equal(parseTargetUrl("file:///etc/passwd"), null);
+  });
+
+  it("拒绝携带 userinfo 的 URL", () => {
+    assert.equal(parseTargetUrl("https://user:pass@a.com"), null);
+  });
+
+  it("拒绝无法解析的输入", () => {
+    assert.equal(parseTargetUrl("not a url"), null);
+  });
+
+  it("拒绝超长 URL", () => {
+    assert.equal(parseTargetUrl(`https://a.com/${"x".repeat(2100)}`), null);
   });
 });
 
@@ -88,6 +115,24 @@ describe("getJinaBaseUrl", () => {
       getJinaBaseUrl({ JINA_BASE_URL: "https://r.jinaai.cn" }),
       "https://r.jinaai.cn",
     );
+  });
+});
+
+// ───────────────────────── 鉴权辅助 ─────────────────────────
+describe("auth helpers", () => {
+  it("extractApiKey 支持 Bearer（大小写不敏感）与 X-API-Key", () => {
+    const req: any = { headers: new Headers({ authorization: "Bearer abc" }) };
+    assert.equal(extractApiKey(req), "abc");
+    const req2: any = { headers: new Headers({ authorization: "bearer def" }) };
+    assert.equal(extractApiKey(req2), "def");
+    const req3: any = { headers: new Headers({ "x-api-key": "xyz" }) };
+    assert.equal(extractApiKey(req3), "xyz");
+  });
+
+  it("constantTimeEqual 正确比较", () => {
+    assert.equal(constantTimeEqual("secret", "secret"), true);
+    assert.equal(constantTimeEqual("secret", "other"), false);
+    assert.equal(constantTimeEqual("secret", "secretx"), false);
   });
 });
 

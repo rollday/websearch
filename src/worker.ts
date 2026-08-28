@@ -28,8 +28,12 @@ const TOOLS = [
 
 // ────────────────────────── 鉴权辅助 ──────────────────────────
 
-/** 常数时间字符串比较，避免时序攻击。 */
-function constantTimeEqual(a: string, b: string): boolean {
+/**
+ * 常数时间字符串比较，避免时序攻击。
+ * 长度不同会提前返回（会泄露长度信息，但 API Key 长度并非敏感信息）；
+ * 长度相同时按位异或，耗时与内容无关。
+ */
+export function constantTimeEqual(a: string, b: string): boolean {
   const left = new TextEncoder().encode(a);
   const right = new TextEncoder().encode(b);
   if (left.length !== right.length) return false;
@@ -40,11 +44,12 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** 从请求头提取客户端 API Key：Authorization: Bearer <key> 或 X-API-Key: <key>。 */
-function extractApiKey(request: Request): string {
+/** 从请求头提取客户端 API Key：Authorization: Bearer <key>（大小写不敏感）或 X-API-Key: <key>。 */
+export function extractApiKey(request: Request): string {
   const authorization = request.headers.get("authorization");
-  if (authorization?.startsWith("Bearer ")) {
-    return authorization.slice("Bearer ".length).trim();
+  const bearer = /^bearer\s+/i.exec(authorization ?? "");
+  if (bearer) {
+    return authorization!.slice(bearer[0].length).trim();
   }
   const xApiKey = request.headers.get("x-api-key");
   return xApiKey?.trim() ?? "";
@@ -68,9 +73,20 @@ function allowedHostnames(env: Env): string[] {
 
 // ────────────────────────── Worker 入口 ──────────────────────────
 
+// 每个 isolate 只告警一次「未配置鉴权」
+let warnedNoAuth = false;
+
 const worker = {
   fetch(request: Request, env: Env, ctx: unknown) {
     const url = new URL(request.url);
+
+    const mcpApiKey = env.MCP_API_KEY?.trim() ?? "";
+    if (!mcpApiKey && !warnedNoAuth) {
+      warnedNoAuth = true;
+      console.warn(
+        "[websearch] 未配置 MCP_API_KEY，/mcp 将对所有人开放！生产环境请务必设置该密钥。",
+      );
+    }
 
     // 健康检查
     if (url.pathname === "/health") {
@@ -85,16 +101,16 @@ const worker = {
         mcpEndpoint: MCP_ROUTE,
         transport: "streamable-http",
         tools: TOOLS,
-        authRequired: Boolean(env.MCP_API_KEY),
+        authRequired: Boolean(mcpApiKey),
       });
     }
 
     // MCP 端点
-    if (url.pathname === MCP_ROUTE || url.pathname === `${MCP_ROUTE}/`) {
+    if (url.pathname === MCP_ROUTE) {
       // CORS 预检不要求鉴权
-      if (request.method !== "OPTIONS" && env.MCP_API_KEY) {
+      if (request.method !== "OPTIONS" && mcpApiKey) {
         const provided = extractApiKey(request);
-        if (!provided || !constantTimeEqual(provided, env.MCP_API_KEY)) {
+        if (!provided || !constantTimeEqual(provided, mcpApiKey)) {
           return json({ error: "Unauthorized: missing or invalid API key" }, 401);
         }
       }
@@ -117,4 +133,3 @@ const worker = {
 };
 
 export default worker;
-

@@ -4,14 +4,15 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-07-02",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": true,
+  "workers_dev": false,
   "routes": [
     { "pattern": "websearch.rollday.site", "custom_domain": true }
   ],
   "vars": {
     "JINA_BASE_URL": "https://r.jina.ai",
     "CORS_ORIGIN": "*",
-    "ALLOWED_HOSTS": ""
+    "ALLOWED_HOSTS": "",
+    "FETCH_TIMEOUT_MS": 90000
   },
   "observability": {
     "enabled": true
