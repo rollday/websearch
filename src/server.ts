@@ -306,8 +306,10 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
     { role: "system", content: SUMMARIZE_SYSTEM },
     { role: "user", content: prompt },
   ];
-  try {
-    if (env.LLM_API_KEY && env.LLM_BASE_URL) {
+
+  // 1) BYOK (OpenAI-compatible). Falls through to Workers AI on any failure.
+  if (env.LLM_API_KEY && env.LLM_BASE_URL) {
+    try {
       const model = env.LLM_MODEL || "gpt-4o-mini";
       const base = env.LLM_BASE_URL.replace(/\/+$/, "");
       const resp = await fetch(
@@ -320,6 +322,8 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
           },
           body: JSON.stringify({ model, messages }),
           signal: AbortSignal.timeout(fetchTimeout(env)),
+          // avoid hanging on redirect loops; any 3xx is treated as a failure below
+          redirect: "manual",
         },
       );
       if (!resp.ok) throw new Error("LLM request failed: " + resp.status);
@@ -327,12 +331,15 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
         choices?: { message?: { content?: unknown } }[];
       };
       const text = data?.choices?.[0]?.message?.content;
-      if (typeof text !== "string" || !text.trim()) return null;
-      return text.trim();
+      if (typeof text === "string" && text.trim()) return text.trim();
+    } catch (e) {
+      console.error("[websearch] BYOK summarize failed, falling back to Workers AI:", e);
     }
+  }
 
-    if (env.AI) {
-      // Workers AI fallback always uses the free-plan gemma model (LLM_MODEL is for BYOK).
+  // 2) Workers AI fallback (always the free-plan gemma model; LLM_MODEL is for BYOK).
+  if (env.AI) {
+    try {
       const model = SUMMARIZE_MODEL_DEFAULT;
       const out = (await env.AI.run(model, { messages })) as {
         response?: string;
@@ -340,15 +347,13 @@ export async function summarizeResults(env: ServerEnv, results: ExaResultItem[])
         choices?: { message?: { content?: string } }[];
       };
       const text = out?.response ?? out?.result ?? out?.choices?.[0]?.message?.content;
-      if (typeof text !== "string" || !text.trim()) return null;
-      return text.trim();
+      if (typeof text === "string" && text.trim()) return text.trim();
+    } catch (e) {
+      console.error("[websearch] Workers AI summarize failed:", e);
     }
-
-    return null;
-  } catch (e) {
-    console.error("[websearch] summarize failed:", e);
-    return null;
   }
+
+  return null;
 }
 
 // ────────────────────────── MCP Server factory (SDK v2) ──────────────────────────

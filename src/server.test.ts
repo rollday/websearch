@@ -215,6 +215,13 @@ describe("summarizeResults", () => {
     assert.equal(s, "Short summary");
   });
 
+  it("BYOK 失败时回退到 Workers AI", async () => {
+    globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
+    const ai = { run: async () => ({ response: "Fallback summary" }) };
+    const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com", AI: ai }, results);
+    assert.equal(s, "Fallback summary");
+  });
+
   it("BYOK 上游失败时返回 null", async () => {
     globalThis.fetch = (() => Promise.resolve(new Response("boom", { status: 500 }))) as typeof fetch;
     const s = await summarizeResults({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.example.com" }, results);
