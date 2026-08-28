@@ -411,7 +411,7 @@ export function createServer(env: ServerEnv = {}): McpServer {
           .enum(["company", "publication", "news", "personal site", "financial report", "people"])
           .optional()
           .describe(
-            "Restrict results to a category. Note: 'company' and 'people' do not support date filters or excludeDomains.",
+            "Restrict results to a category. Note: 'company' and 'people' do not support date filters; 'people' also does not support excludeDomains.",
           ),
         includeDomains: z.array(z.string().max(253)).max(20).optional().describe(
           "Only search within these domains. Supports 'example.com', 'example.com/path', and '*.example.com'. Max 20 entries.",
