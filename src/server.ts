@@ -271,13 +271,10 @@ export function formatExaResponse(data: ExaResponse): string {
 const SUMMARIZE_MODEL_DEFAULT = "@cf/google/gemma-4-26b-a4b-it";
 
 const SUMMARIZE_SYSTEM =
-  "You are a senior research analyst. Write a DETAILED, fact-dense brief of the web search results below. " +
-  "Requirements: " +
-  "1) Cover what happened, who is involved (organizations/people), when (use the exact dates or periods in the results), how (key mechanism/evidence), and any impact or follow-up actions. " +
-  "2) Keep concrete facts from the results: dates, numbers, names, products, amounts. Do NOT omit specific details. " +
-  "3) Do not invent facts that are not in the results; skip missing details. " +
-  "4) Format as a short brief: 1 lead sentence plus 4-8 bullet points, or 6-10 sentences. Prefer substance over brevity. " +
-  "5) End with a \"Sources:\" line listing the main source domains from the results.";
+  "You are a research analyst. Write a detailed, fact-rich summary of the web search results below. " +
+  "Include specific dates, numbers, names, and organizations. Cover what happened, who, when, how, and impact. " +
+  "Use 1 short lead paragraph plus a few bullet points, then end with a Sources line listing the main domains. " +
+  "Do not invent facts. Write the COMPLETE summary - do not stop early.";
 
 function snippetOf(item: ExaResultItem, max = 1500): string {
   const s = item.highlights
@@ -385,7 +382,7 @@ async function runLLM(
             "Content-Type": "application/json",
             Authorization: "Bearer " + env.LLM_API_KEY,
           },
-          body: JSON.stringify({ model, messages, max_tokens: 1200 }),
+          body: JSON.stringify({ model, messages, max_tokens: 4000 }),
           signal: AbortSignal.timeout(fetchTimeout(env)),
           // avoid hanging on redirect loops; any 3xx is treated as a failure below
           redirect: "manual",
