@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "websearch",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-07-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "websearch.rollday.site", "custom_domain": true }
+  ],
+  "vars": {
+    "JINA_BASE_URL": "https://r.jina.ai",
+    "CORS_ORIGIN": "*",
+    "ALLOWED_HOSTS": ""
+  },
+  "observability": {
+    "enabled": true
+  }
+}

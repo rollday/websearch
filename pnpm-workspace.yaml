@@ -1,0 +1,10 @@
+allowBuilds:
+  esbuild: true
+  workerd: true
+  core-js-pure: true
+minimumReleaseAgeExclude:
+  - agents@0.22.0
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+  - core-js-pure

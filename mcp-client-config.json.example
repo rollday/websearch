@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "websearch": {
+      "url": "https://websearch.rollday.site/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_API_KEY>"
+      }
+    }
+  }
+}

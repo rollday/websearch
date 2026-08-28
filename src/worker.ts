@@ -1,0 +1,120 @@
+import { createMcpHandler } from "agents/mcp/server";
+import { createServer, type ServerEnv } from "./server.js";
+
+// ────────────────────────── 环境变量 ──────────────────────────
+export interface Env extends ServerEnv {
+  MCP_API_KEY?: string;
+  CORS_ORIGIN?: string;
+  ALLOWED_HOSTS?: string;
+}
+
+// 部署后固定使用的自定义域名（用于 Host 校验）
+const CUSTOM_HOSTNAME = "websearch.rollday.site";
+
+const SERVER_NAME = "websearch";
+const SERVER_VERSION = "1.0.0";
+const MCP_ROUTE = "/mcp";
+
+const TOOLS = [
+  {
+    name: "read_webpage",
+    description: "读取单个已知 URL 的正文，返回干净的 Markdown（支持网页和 PDF）。",
+  },
+  {
+    name: "web_search",
+    description: "全网搜索引擎（基于 Exa），支持语义搜索、深度推理、地域过滤等。",
+  },
+];
+
+// ────────────────────────── 鉴权辅助 ──────────────────────────
+
+/** 常数时间字符串比较，避免时序攻击。 */
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) {
+    diff |= left[i]! ^ right[i]!;
+  }
+  return diff === 0;
+}
+
+/** 从请求头提取客户端 API Key：Authorization: Bearer <key> 或 X-API-Key: <key>。 */
+function extractApiKey(request: Request): string {
+  const authorization = request.headers.get("authorization");
+  if (authorization?.startsWith("Bearer ")) {
+    return authorization.slice("Bearer ".length).trim();
+  }
+  const xApiKey = request.headers.get("x-api-key");
+  return xApiKey?.trim() ?? "";
+}
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function allowedHostnames(env: Env): string[] {
+  const hosts = ["localhost", "127.0.0.1", CUSTOM_HOSTNAME];
+  for (const raw of (env.ALLOWED_HOSTS ?? "").split(",")) {
+    const host = raw.trim();
+    if (host) hosts.push(host);
+  }
+  return hosts;
+}
+
+// ────────────────────────── Worker 入口 ──────────────────────────
+
+const worker = {
+  fetch(request: Request, env: Env, ctx: unknown) {
+    const url = new URL(request.url);
+
+    // 健康检查
+    if (url.pathname === "/health") {
+      return json({ status: "ok", name: SERVER_NAME, version: SERVER_VERSION });
+    }
+
+    // 服务信息 / 客户端连接指引
+    if (url.pathname === "/") {
+      return json({
+        name: SERVER_NAME,
+        version: SERVER_VERSION,
+        mcpEndpoint: MCP_ROUTE,
+        transport: "streamable-http",
+        tools: TOOLS,
+        authRequired: Boolean(env.MCP_API_KEY),
+      });
+    }
+
+    // MCP 端点
+    if (url.pathname === MCP_ROUTE || url.pathname === `${MCP_ROUTE}/`) {
+      // CORS 预检不要求鉴权
+      if (request.method !== "OPTIONS" && env.MCP_API_KEY) {
+        const provided = extractApiKey(request);
+        if (!provided || !constantTimeEqual(provided, env.MCP_API_KEY)) {
+          return json({ error: "Unauthorized: missing or invalid API key" }, 401);
+        }
+      }
+
+      const handler = createMcpHandler(() => createServer(env), {
+        route: MCP_ROUTE,
+        corsOptions: { origin: env.CORS_ORIGIN || "*" },
+        allowedHostnames: allowedHostnames(env),
+        // 与旧版 CORS * 行为一致：允许任意 Origin（鉴权由 MCP_API_KEY 负责）
+        allowedOriginHostnames: "*",
+      });
+      // 类型上：本地测试(Node/undici)与 workerd(workers-types) 的 Request 结构略有差异，
+      // 运行时完全兼容，这里用 any 桥接两个全局类型体系。
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return handler(request as any, env as any, ctx as any);
+    }
+
+    return json({ error: "Not Found" }, 404);
+  },
+};
+
+export default worker;
+
