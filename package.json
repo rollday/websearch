@@ -23,7 +23,7 @@
     "exa",
     "search"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",
     "agents": "^0.22.0",
